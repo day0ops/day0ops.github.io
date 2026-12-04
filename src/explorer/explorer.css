@@ -1,0 +1,938 @@
+/* ── Explorer palette ─────────────────────────────────────────────
+   Site tokens from global.css, plus text colours that keep WCAG AA on
+   the site surfaces in both themes, and the palette B issuer colours
+   (--ex-idp, --ex-wl, --ex-gw, --ex-ext). Same theme pattern as global.css. */
+:root {
+  --ex-accent: #38bdf8;
+  --ex-accent-ink: #0f172a;
+  --ex-muted: #8391a7;
+  --ex-line: #64748b;
+  --ex-warn: #fbbf24;
+  --ex-ok: #4ade80;
+  --ex-bad: #fb923c;
+  --ex-glow: rgba(56, 189, 248, 0.16);
+  --ex-surface-2: color-mix(in srgb, var(--color-surface) 55%, var(--color-bg));
+  --ex-idp: #38bdf8;
+  --ex-wl: #a78bfa;
+  --ex-gw: #e2e8f0;
+  --ex-ext: #fbbf24;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --ex-accent: #0369a1;
+    --ex-accent-ink: #ffffff;
+    --ex-muted: #64748b;
+    --ex-line: #64748b;
+    --ex-warn: #b45309;
+    --ex-ok: #15803d;
+    --ex-bad: #c2410c;
+    --ex-glow: rgba(2, 132, 199, 0.1);
+    --ex-surface-2: #f1f5f9;
+    --ex-idp: #0369a1;
+    --ex-wl: #7c3aed;
+    --ex-gw: #0f172a;
+    --ex-ext: #b45309;
+  }
+}
+
+:root[data-theme='light'] {
+  --ex-accent: #0369a1;
+  --ex-accent-ink: #ffffff;
+  --ex-muted: #64748b;
+  --ex-line: #64748b;
+  --ex-warn: #b45309;
+  --ex-ok: #15803d;
+  --ex-bad: #c2410c;
+  --ex-glow: rgba(2, 132, 199, 0.1);
+  --ex-surface-2: #f1f5f9;
+  --ex-idp: #0369a1;
+  --ex-wl: #7c3aed;
+  --ex-gw: #0f172a;
+  --ex-ext: #b45309;
+}
+
+:root[data-theme='dark'] {
+  --ex-accent: #38bdf8;
+  --ex-accent-ink: #0f172a;
+  --ex-muted: #8391a7;
+  --ex-line: #64748b;
+  --ex-warn: #fbbf24;
+  --ex-ok: #4ade80;
+  --ex-bad: #fb923c;
+  --ex-glow: rgba(56, 189, 248, 0.16);
+  --ex-surface-2: color-mix(in srgb, var(--color-surface) 55%, var(--color-bg));
+  --ex-idp: #38bdf8;
+  --ex-wl: #a78bfa;
+  --ex-gw: #e2e8f0;
+  --ex-ext: #fbbf24;
+}
+
+/* ── Shell ─────────────────────────────────────────────────────── */
+.explorer {
+  --ex-mono: 'Geist Mono', ui-monospace, monospace;
+  --ex-code-bg: color-mix(in srgb, var(--color-deep) 50%, var(--color-bg));
+  /* Clears the sticky TopBar */
+  --ex-sticky-top: 64px;
+
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 22px 28px 64px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.explorer [hidden] {
+  display: none !important;
+}
+
+.explorer :is(button, select) {
+  font: inherit;
+  color: inherit;
+}
+
+.explorer .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.explorer .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.explorer .icon.solid {
+  fill: currentColor;
+  stroke: none;
+}
+
+.explorer kbd {
+  font-family: var(--ex-mono);
+  font-size: 11px;
+  color: var(--color-text-body);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+/* ── Buttons ───────────────────────────────────────────────────── */
+.explorer .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 7px 12px;
+  color: var(--color-text-hi);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.explorer .btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text-hi);
+  text-decoration: none;
+}
+
+.explorer .btn.primary {
+  background: var(--ex-accent);
+  border-color: var(--ex-accent);
+  color: var(--ex-accent-ink);
+}
+
+.explorer .btn.primary:hover {
+  background: color-mix(in srgb, var(--ex-accent) 86%, var(--color-text-hi));
+  color: var(--ex-accent-ink);
+}
+
+/* ── Page head ─────────────────────────────────────────────────── */
+.explorer .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.explorer .eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .page-head h1 {
+  font-size: 30px;
+  letter-spacing: -0.025em;
+  margin: 4px 0 6px;
+}
+
+.explorer .lede {
+  max-width: 640px;
+}
+
+.explorer .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.explorer .picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  transition: border-color 0.15s;
+}
+
+.explorer .picker:hover {
+  border-color: var(--color-primary);
+}
+
+.explorer .picker:has(select:focus-visible) {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.explorer .picker label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .picker select {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--color-text-hi);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.explorer .picker select:focus-visible {
+  outline: none;
+}
+
+.explorer .picker option {
+  background: var(--color-surface);
+  color: var(--color-text-hi);
+}
+
+/* ── Workspace and chapter rail ────────────────────────────────── */
+.explorer .workspace {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 26px;
+  margin-top: 20px;
+}
+
+.explorer .rail {
+  position: sticky;
+  top: var(--ex-sticky-top);
+  align-self: start;
+}
+
+.explorer .rail-heading {
+  margin: 0 0 8px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .rail ol {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+}
+
+.explorer .rail a {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: var(--color-text-body);
+  font-size: 13px;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.explorer .rail a:hover {
+  background: var(--color-surface);
+  color: var(--color-text-hi);
+  text-decoration: none;
+}
+
+.explorer .rail a[aria-current] {
+  background: var(--color-surface);
+  color: var(--color-text-hi);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+.explorer .rail-num {
+  padding-top: 1px;
+  font-family: var(--ex-mono);
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+.explorer .rail-flow {
+  display: block;
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+.explorer .rail a[aria-current] .rail-flow {
+  color: var(--ex-accent);
+}
+
+.explorer .rail-warn {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 2px 6px;
+  border-radius: 50%;
+  background: var(--ex-warn);
+  vertical-align: middle;
+}
+
+/* ── Chapter head ──────────────────────────────────────────────── */
+.explorer .banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--ex-warn) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ex-warn) 8%, transparent);
+  color: var(--color-text-hi);
+  font-size: 14px;
+}
+
+.explorer .banner .icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  color: var(--ex-warn);
+}
+
+.explorer .chapter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.explorer .kicker {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .chapter-head h2 {
+  margin: 2px 0 6px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.explorer .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.explorer .when {
+  max-width: 760px;
+  margin: 4px 0 14px;
+}
+
+.explorer .when b {
+  color: var(--color-text-hi);
+  font-weight: 600;
+}
+
+.explorer .variant-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.explorer .seg-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer :is(.seg, .speed) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.explorer :is(.seg, .speed) button {
+  background: var(--color-surface);
+  border: 0;
+  padding: 6px 12px;
+  color: var(--ex-muted);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.explorer :is(.seg, .speed) button + button {
+  border-left: 1px solid var(--color-border);
+}
+
+.explorer :is(.seg, .speed) button:hover {
+  color: var(--color-text-hi);
+}
+
+.explorer :is(.seg, .speed) button[aria-pressed='true'] {
+  background: var(--color-bg);
+  color: var(--color-text-hi);
+}
+
+/* The group clips overflow, so draw the ring inside the button. */
+.explorer :is(.seg, .speed) button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ── Diagram card ──────────────────────────────────────────────── */
+.explorer .card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+
+.explorer .diagram-card {
+  padding: 12px 14px 0;
+}
+
+/* A diagram that cannot fit at a legible size scrolls sideways inside the card. */
+.explorer #diagram {
+  overflow: auto hidden;
+}
+
+/* --diagram-w is the viewBox width. Arrow labels are 12 units and lane subtitles 11, so a scale of
+   11/12 keeps them at 11px and 10px or more. Past 1.2 a roomy card would only blow the text up. */
+.explorer svg.diagram {
+  display: block;
+  width: 100%;
+  min-width: calc(var(--diagram-w) * 11px / 12);
+  max-width: calc(var(--diagram-w) * 1.2px);
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.explorer .diagram .lane {
+  --lane: var(--color-border);
+}
+
+.explorer .diagram .lane[data-issuer='idp'] {
+  --lane: var(--ex-idp);
+}
+
+.explorer .diagram .lane[data-issuer='wl'] {
+  --lane: var(--ex-wl);
+}
+
+.explorer .diagram .lane[data-issuer='gw'] {
+  --lane: var(--ex-gw);
+}
+
+.explorer .diagram .lane[data-issuer='ext'] {
+  --lane: var(--ex-ext);
+}
+
+.explorer .diagram .lane.is-gateway {
+  --lane: var(--ex-accent);
+}
+
+.explorer .diagram .lane-box {
+  fill: var(--color-bg);
+  stroke: var(--lane);
+  stroke-width: 1.5;
+  transition: fill 0.25s;
+}
+
+.explorer .diagram .lane.is-gateway .lane-box {
+  stroke-width: 2;
+}
+
+/* The outline belongs to the issuer, so the active step's lanes take a tint instead. */
+.explorer .diagram .lane.is-involved .lane-box {
+  fill: color-mix(in srgb, var(--ex-accent) 14%, var(--color-bg));
+}
+
+.explorer .diagram .lane-label {
+  fill: var(--color-text-hi);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.explorer .diagram .lane-sub {
+  fill: var(--ex-muted);
+  font-size: 11px;
+}
+
+/* The muted sub-label falls below 4.5:1 on the tint in both themes. */
+.explorer .diagram .lane.is-involved .lane-sub {
+  fill: var(--color-text-body);
+}
+
+.explorer .diagram .lifeline {
+  stroke: var(--color-border);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 5;
+}
+
+.explorer .diagram .row {
+  cursor: pointer;
+  transition: opacity 0.25s;
+}
+
+.explorer .diagram .hit {
+  fill: transparent;
+}
+
+.explorer .diagram .arrow {
+  fill: none;
+  stroke: var(--ex-line);
+  stroke-width: 1.5;
+  transition: stroke 0.25s;
+}
+
+.explorer .diagram .arrow.is-return {
+  stroke-dasharray: 5 4;
+}
+
+.explorer .diagram .num {
+  fill: var(--ex-surface-2);
+  stroke: var(--ex-line);
+  stroke-width: 1.2;
+}
+
+.explorer .diagram .num-text {
+  fill: var(--color-text-body);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.explorer .diagram .label {
+  fill: var(--color-text-body);
+  font-size: 12px;
+  /* A halo in the card colour keeps lifelines from cutting through the text. */
+  paint-order: stroke;
+  stroke: var(--color-surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  transition: fill 0.25s;
+}
+
+.explorer .diagram .row:hover .label {
+  fill: var(--color-text-hi);
+}
+
+.explorer .diagram .row.is-future {
+  opacity: 0.5;
+}
+
+.explorer .diagram .row.is-future:hover {
+  opacity: 0.75;
+}
+
+.explorer .diagram .is-future .arrow {
+  stroke-dasharray: 4 4;
+}
+
+.explorer .diagram .is-active .arrow {
+  stroke: var(--ex-accent);
+  stroke-width: 2.2;
+}
+
+.explorer .diagram .is-active .num {
+  fill: var(--ex-accent);
+  stroke: var(--ex-accent);
+}
+
+.explorer .diagram .is-active .num-text {
+  fill: var(--ex-accent-ink);
+}
+
+.explorer .diagram .is-active .label {
+  fill: var(--color-text-hi);
+  font-weight: 600;
+}
+
+.explorer .diagram-head path {
+  fill: var(--ex-line);
+}
+
+.explorer .diagram-head-active path {
+  fill: var(--ex-accent);
+}
+
+/* Draws the active arrow in: a mask path whose dash offset runs from its length to zero. */
+.explorer .diagram .reveal {
+  stroke-dasharray: var(--len) var(--len);
+}
+
+.explorer .diagram .is-active .reveal {
+  animation: diagram-draw 400ms ease-out;
+}
+
+@keyframes diagram-draw {
+  from {
+    stroke-dashoffset: var(--len);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ── Step controls ─────────────────────────────────────────────── */
+.explorer .controls {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px -14px 0;
+  padding: 13px 14px 10px;
+}
+
+.explorer .progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--color-border);
+}
+
+.explorer .progress-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--ex-accent);
+  transition: width 0.3s;
+}
+
+.explorer .controls .btn {
+  padding: 6px 10px;
+}
+
+.explorer .controls .btn.icon-only {
+  padding: 6px 9px;
+}
+
+.explorer .controls .btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.explorer .controls .btn[aria-disabled='true']:hover {
+  border-color: var(--color-border);
+}
+
+.explorer .play {
+  min-width: 84px;
+  justify-content: center;
+}
+
+.explorer .play .pause-icon,
+.explorer .play[data-playing='true'] .play-icon {
+  display: none;
+}
+
+.explorer .play[data-playing='true'] .pause-icon {
+  display: block;
+}
+
+.explorer .count {
+  min-width: 46px;
+  font-family: var(--ex-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--color-text-hi);
+}
+
+.explorer .speed button {
+  padding: 6px 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorer .keys {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+/* ── Narration ─────────────────────────────────────────────────── */
+.explorer .detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr);
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.explorer .narration {
+  padding: 16px 18px;
+}
+
+.explorer .step-count {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ex-accent);
+}
+
+.explorer .step-title {
+  margin: 4px 0 8px;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.explorer .does {
+  margin-top: 14px;
+  padding: 6px 12px;
+  border-left: 2px solid var(--color-primary);
+  border-radius: 0 8px 8px 0;
+  background: var(--ex-glow);
+  color: var(--color-text-hi);
+  font-size: 14px;
+}
+
+.explorer .does-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ex-accent);
+}
+
+.explorer .see-config {
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed currentColor;
+  padding: 0;
+  color: var(--ex-accent);
+  cursor: pointer;
+}
+
+.explorer .see-config-row {
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+.explorer .http {
+  margin-top: 16px;
+}
+
+.explorer .tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.explorer .tab {
+  margin-bottom: -1px;
+  padding: 7px 12px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--ex-muted);
+  font-size: 13px;
+}
+
+.explorer button.tab {
+  cursor: pointer;
+}
+
+.explorer button.tab:hover {
+  color: var(--color-text-hi);
+}
+
+.explorer .tab.is-on {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-text-hi);
+}
+
+.explorer .tabs-tag {
+  margin-left: auto;
+  align-self: center;
+  padding-left: 12px;
+  font-size: 11px;
+  color: var(--ex-muted);
+  white-space: nowrap;
+}
+
+.explorer pre.wire {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--ex-code-bg);
+  border: 1px solid var(--color-border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  color: var(--color-text-hi);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.explorer .wire .method,
+.explorer .wire .key {
+  color: var(--ex-accent);
+}
+
+.explorer .wire .header {
+  color: var(--color-text-body);
+}
+
+.explorer .wire .punct {
+  color: var(--ex-muted);
+}
+
+.explorer .wire :is(.status-2xx, .status-3xx) {
+  color: var(--ex-ok);
+}
+
+.explorer .wire :is(.status-4xx, .status-5xx) {
+  color: var(--ex-bad);
+}
+
+.explorer .no-wire {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px dashed var(--color-border);
+  border-radius: 10px;
+  color: var(--ex-muted);
+  font-size: 13px;
+}
+
+/* ── Overview landing ──────────────────────────────────────────── */
+.explorer .overview {
+  max-width: 640px;
+  padding-bottom: 24px;
+}
+
+.explorer .overview h2 {
+  margin: 2px 0 8px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.explorer .overview-text {
+  margin-bottom: 18px;
+}
+
+.explorer .noscript {
+  padding: 24px 0;
+}
+
+/* ── Narrow screens: panels stack, the rail scrolls sideways ───── */
+@media (max-width: 899px) {
+  .explorer {
+    padding: 18px 16px 48px;
+  }
+
+  .explorer .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .explorer .rail {
+    position: static;
+  }
+
+  .explorer .rail ol {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .explorer .rail li {
+    flex: none;
+  }
+
+  .explorer .rail a {
+    white-space: nowrap;
+  }
+
+  /* The scrolling list clips anything outside it, so the focus ring goes inside the link. */
+  .explorer .rail a:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .explorer .detail {
+    grid-auto-flow: row;
+  }
+
+  .explorer .keys {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explorer *,
+  .explorer *::before,
+  .explorer *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

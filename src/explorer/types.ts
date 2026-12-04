@@ -13,10 +13,16 @@ export interface StatusChip {
   label: string;
 }
 
+/** Lane id of the agentgateway policy point; the diagram gives that lane the accent outline. */
+export const GATEWAY_LANE = 'gateway';
+
 export interface Lane {
+  /** Unique within a chapter. The agentgateway lane must use `GATEWAY_LANE`. */
   id: string;
   label: string;
   sub?: string;
+  /** Who mints tokens on this lane; its palette colour outlines the lane header. */
+  issuer?: Issuer;
 }
 
 /** `term` is a glossary key and defaults to `key`. */
@@ -55,6 +61,7 @@ export interface PolicyCard {
 export interface Step {
   from: string;
   to: string;
+  /** `internal` is work a lane does itself (`from === to`), drawn as a loop on its lifeline. */
   kind: 'request' | 'response' | 'internal';
   title: string;
   narration: string;

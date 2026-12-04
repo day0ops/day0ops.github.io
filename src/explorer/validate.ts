@@ -1,4 +1,5 @@
 import { ALL_STACKS } from './stack.ts';
+import { GATEWAY_LANE } from './types.ts';
 import type { ChapterContent, ChapterDef, Stack } from './types.ts';
 
 // Built from fragments so this public file never spells out private names.
@@ -43,6 +44,11 @@ function checkContent(content: ChapterContent, glossary: Record<string, string>)
   const lanes = new Set(laneIds);
 
   for (const id of new Set(duplicates(laneIds))) errors.push(`duplicate lane id ${id}`);
+  for (const lane of content.lanes) {
+    if (lane.label === 'agentgateway' && lane.id !== GATEWAY_LANE) {
+      errors.push(`lane ${lane.id} is agentgateway but its id is not ${GATEWAY_LANE}`);
+    }
+  }
   for (const id of new Set(duplicates(content.tokens.map((t) => t.id)))) {
     errors.push(`duplicate token id ${id}`);
   }

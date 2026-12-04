@@ -161,6 +161,20 @@ test('rejects steps between unknown lanes', () => {
   );
 });
 
+test('requires the agentgateway lane to use the gateway id', () => {
+  assertMessage(
+    run((c) => (c.lanes[1]!.label = 'agentgateway')),
+    'lane b',
+    'gateway',
+  );
+  assert.deepEqual(
+    run((c) => {
+      c.lanes.push({ id: 'gateway', label: 'agentgateway' });
+    }),
+    [],
+  );
+});
+
 test('requires internal iff from equals to', () => {
   assertMessage(
     run((c) => (c.variants[0]!.steps[0]!.kind = 'internal')),

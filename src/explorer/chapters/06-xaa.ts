@@ -288,11 +288,11 @@ function buildMain(stack: Stack): ChapterContent {
         }
       : {}),
     lanes: [
-      { id: 'agent-a', label: 'Agent A', sub: 'triage agent' },
+      { id: 'agent-a', label: 'Agent A', sub: 'triage agent', issuer: 'wl' },
       { id: 'gateway', label: 'agentgateway', sub: 'MCP route' },
-      { id: 'idp', label: idp.name, sub: 'token endpoint' },
-      { id: 'wiki-as', label: 'Wiki AS', sub: 'authorization server' },
-      { id: 'wiki-mcp', label: 'Wiki MCP', sub: 'SaaS' },
+      { id: 'idp', label: idp.name, sub: 'token endpoint', issuer: 'idp' },
+      { id: 'wiki-as', label: 'Wiki AS', sub: 'authorization server', issuer: 'ext' },
+      { id: 'wiki-mcp', label: 'Wiki MCP', sub: 'SaaS', issuer: 'ext' },
     ],
     tokens,
     variants: [
@@ -554,10 +554,10 @@ function buildEntra(): ChapterContent {
     banner:
       'Entra ID does not issue ID-JAGs, so Cross App Access is not available with Entra ID. This chapter shows the Entra path instead: an on-behalf-of exchange for Microsoft Graph. Joe sees no consent screen at call time, as long as an admin has granted consent ahead of time.',
     lanes: [
-      { id: 'agent-a', label: 'Agent A', sub: 'triage agent' },
+      { id: 'agent-a', label: 'Agent A', sub: 'triage agent', issuer: 'wl' },
       { id: 'gateway', label: 'agentgateway', sub: 'Graph route' },
-      { id: 'idp', label: idp.name, sub: 'token endpoint' },
-      { id: 'graph', label: 'Microsoft Graph', sub: 'SharePoint runbook' },
+      { id: 'idp', label: idp.name, sub: 'token endpoint', issuer: 'idp' },
+      { id: 'graph', label: 'Microsoft Graph', sub: 'SharePoint runbook', issuer: 'ext' },
     ],
     tokens,
     variants: [
