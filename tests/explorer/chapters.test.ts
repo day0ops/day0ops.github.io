@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { signIn } from '../../src/explorer/chapters/00-sign-in.ts';
 import { spiffe } from '../../src/explorer/chapters/01-spiffe.ts';
+import { brokered } from '../../src/explorer/chapters/02-brokered.ts';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
+import { storedToken } from '../../src/explorer/chapters/07-stored-token.ts';
 import {
+  GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
   PRM_PROTOCOL_VERSION,
   basicAuth,
   onWire,
+  splitUrl,
 } from '../../src/explorer/chapters/common.ts';
+import { ATLASSIAN_TOKENS, JIRA, STS_HOST } from '../../src/explorer/chapters/jira.ts';
 import { joeSignIn } from '../../src/explorer/chapters/joe.ts';
 import { GLOSSARY } from '../../src/explorer/glossary.ts';
 import {
@@ -506,6 +512,320 @@ test('xaa sends the start of the tokens it shows, and Basic credentials for its 
     for (const value of sent) assert.ok(shown.has(value), `${idp}: ${value}`);
   }
   assert.ok(allText(xaa.build({ idp: 'okta', cloud: 'aws' })).includes(basicAuth('acme-assist')));
+});
+
+test('brokered never puts the Atlassian token in a step to or from Acme Assist', () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    assert.equal(c.lanes.find((l) => l.id === 'assist')?.label, 'Acme Assist');
+    const atlassian = c.tokens.find((t) => t.id === 'atlassian-token');
+    assert.equal(atlassian?.issuer, 'ext');
+    for (const s of c.variants.flatMap((v) => v.steps)) {
+      if (s.to !== 'assist' && s.from !== 'assist') continue;
+      assert.ok(!s.inPlay.includes('atlassian-token'), s.title);
+      assert.ok(!JSON.stringify(s.http ?? {}).includes(JIRA.bearer), s.title);
+    }
+  }
+});
+
+test('brokered configures brokered elicitation and the elicitation token exchange', () => {
+  for (const stack of ALL_STACKS) {
+    const yaml = brokered.build(stack).yaml.text;
+    assert.ok(yaml.includes('brokered:'), stack.idp);
+    assert.ok(yaml.includes('elicitation: {}'), stack.idp);
+  }
+});
+
+test('brokered starts with the same 401 as sign-in, for its own MCP path', () => {
+  for (const stack of ALL_STACKS) {
+    // Sign in shows the call and the 401 as two steps, so find each on its own.
+    const first = (c: ChapterContent, id: string) => {
+      const http = variant(c, id).steps.flatMap((s) => (s.http ? [s.http] : []));
+      return {
+        request: http.find((h) => h.request?.body?.includes('"method":"initialize"'))?.request,
+        response: http.find((h) => h.response?.start.startsWith('HTTP/1.1 401'))?.response,
+      };
+    };
+    const ours = first(brokered.build(stack), 'main');
+    const theirs = first(signIn.build(stack), 'no-token');
+    assert.ok(ours.request?.headers && ours.response && theirs.request?.headers && theirs.response);
+    assert.equal(ours.response.body, theirs.response.body);
+    assert.equal(ours.request.body, theirs.request.body);
+    assert.deepEqual(
+      ours.request.headers.filter(([name]) => name !== 'Host'),
+      theirs.request.headers.filter(([name]) => name !== 'Host'),
+    );
+    assert.equal(
+      header(ours.response, 'WWW-Authenticate'),
+      `Bearer resource_metadata="https://gateway.acme.example/.well-known/oauth-protected-resource/mcp/jira"`,
+    );
+  }
+});
+
+test('brokered points EMA tenants to chapter 6', () => {
+  for (const stack of ALL_STACKS) {
+    const note = brokered
+      .build(stack)
+      .callouts.find(
+        (c) => c.kind === 'note' && c.text.includes('Enterprise-Managed Authorization'),
+      );
+    assert.ok(note, stack.idp);
+    assert.ok(note.text.includes('Read runbook, chapter 6'), stack.idp);
+    assert.ok(note.text.includes('baseUrl: https://mcp.atlassian.com'), stack.idp);
+  }
+});
+
+test('brokered draws the OAuth issuer in its own lane, and the calls the controller makes come from it', () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    assert.deepEqual(
+      c.lanes.find((l) => l.id === 'issuer'),
+      { id: 'issuer', label: 'OAuth issuer', sub: 'part of the STS', issuer: 'gw' },
+    );
+    assert.ok(!/issuer/i.test(c.lanes.find((l) => l.id === 'gateway')?.sub ?? ''));
+    const steps = c.variants.flatMap((v) => v.steps);
+    for (const s of steps) {
+      const request = s.http?.request;
+      if (request?.start.includes(' /oauth-issuer/')) {
+        assert.equal(s.to, 'issuer', s.title);
+        assert.equal(header(request, 'Host'), GATEWAY_HOST, s.title);
+      }
+      if (s.from === 'issuer' || s.to === 'issuer') assert.equal(s.gatewayDoes, undefined, s.title);
+    }
+    const metadata = steps.find((s) =>
+      s.http?.request?.start.includes('/.well-known/oauth-authorization-server'),
+    );
+    assert.equal(metadata?.to, 'gateway');
+    assert.ok(metadata.gatewayDoes);
+    const calls = steps
+      .filter((s) => s.from === 'issuer')
+      .map((s) => header(s.http?.request, 'Host'));
+    assert.deepEqual(
+      new Set(calls),
+      new Set([
+        splitUrl(joeSignIn(stack.idp).tokenUrl).host,
+        'auth.atlassian.com',
+        'assist.acme.example',
+      ]),
+    );
+    assert.ok(
+      c.callouts.some((n) => n.text.includes('controller') && n.text.includes('network access')),
+      stack.idp,
+    );
+  }
+});
+
+test("brokered's issuer redeems the code with the verifier of its own PKCE challenge", () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    const steps = variant(c, 'main').steps;
+    const authorize = steps.find((s) => s.http?.request?.start.includes('/oauth-issuer/authorize'));
+    const location = new URL(header(authorize?.http?.response, 'Location') ?? '');
+    const redeem = steps.find((s) => s.from === 'issuer' && s.to === 'idp')?.http?.request;
+    const form = new URLSearchParams((redeem?.body ?? '').replaceAll('\n', ''));
+    const verifier = form.get('code_verifier') ?? '';
+    const s256 = createHash('sha256').update(verifier).digest('base64url');
+    assert.equal(s256, location.searchParams.get('code_challenge'), stack.idp);
+    assert.equal(form.get('client_id'), claim(c, 'id-token', 'aud'));
+    assert.equal(form.get('redirect_uri'), `${JIRA.issuer}/callback/downstream`);
+  }
+});
+
+test('the controller calls Atlassian with a sorted form body and no PKCE', () => {
+  for (const stack of ALL_STACKS) {
+    const calls = [brokered.build(stack), storedToken.build(stack)]
+      .flatMap((c) => c.variants.flatMap((v) => v.steps))
+      .flatMap((s) => (s.http?.request?.start === 'POST /oauth/token HTTP/1.1' ? [s] : []));
+    const grants = new Set<string | null>();
+    for (const s of calls) {
+      const request = s.http?.request;
+      assert.equal(header(request, 'Host'), 'auth.atlassian.com');
+      assert.equal(header(request, 'Accept'), 'application/json');
+      assert.equal(header(request, 'Content-Type'), 'application/x-www-form-urlencoded');
+      const form = new URLSearchParams((request?.body ?? '').replaceAll('\n', ''));
+      assert.deepEqual([...form.keys()], [...form.keys()].sort(), s.title);
+      assert.equal(form.get('client_id'), JIRA.clientId);
+      assert.ok(form.get('client_secret'));
+      assert.ok(!form.has('code_verifier'));
+      if (form.get('grant_type') === 'refresh_token') assert.ok(form.get('refresh_token'));
+      grants.add(form.get('grant_type'));
+    }
+    assert.deepEqual(grants, new Set(['authorization_code', 'refresh_token']));
+  }
+});
+
+test('brokered and stored-token name concrete hosts, with the STS inside the cluster', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      assert.ok(!/<[^>]*>/.test(allText(c)), stack.idp);
+      for (const s of c.variants.flatMap((v) => v.steps)) {
+        const host = header(s.http?.request, 'Host');
+        if (host) assert.match(host, /^[a-z0-9-]+(\.[a-z0-9-]+)+$/, s.title);
+      }
+      assert.ok(c.yaml.text.includes(`issuer-proxy: http://${STS_HOST}/oauth-issuer\n`));
+      assert.ok(c.callouts.some((n) => n.kind === 'prereq' && n.text.includes(STS_HOST)));
+    }
+    const exchange = variant(storedToken.build(stack), 'main').steps.find((s) => s.to === 'sts');
+    assert.equal(header(exchange?.http?.request, 'Host'), STS_HOST);
+  }
+});
+
+test('brokered and stored-token say the gateway caches the Jira token, not that it asks the STS each call', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      assert.ok(!/\b(?:every|each) (?:call|request)\b/i.test(allText(c)), stack.idp);
+    }
+    assert.match(storedToken.build(stack).whenToUse, /caches/);
+  }
+});
+
+test('brokered says a CIMD client goes through Atlassian again, and how a registered client avoids it', () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    assert.ok(!/\bonce\b/.test(c.whenToUse), c.whenToUse);
+    const today = c.callouts.find(
+      (n) => n.kind === 'today' && n.text.includes('client ID metadata document'),
+    )?.text;
+    assert.ok(today, stack.idp);
+    assert.ok(today.includes('every new authorization goes to Atlassian'), stack.idp);
+    assert.ok(today.includes('prompt=consent'));
+    assert.ok(today.includes('replaces the stored Jira token'));
+    assert.ok(today.includes("refreshes at the issuer's token endpoint"));
+    assert.equal(
+      today.includes('allows the Refresh Token grant type'),
+      ['okta', 'ping'].includes(stack.idp),
+      stack.idp,
+    );
+    assert.ok(!allText(storedToken.build(stack)).includes('Jira once'));
+  }
+});
+
+test("brokered cites the identity provider's own page for when it returns a refresh token", () => {
+  const pages = {
+    okta: 'https://developer.okta.com/docs/guides/refresh-tokens/main/',
+    entra: 'https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc',
+    keycloak: 'https://www.keycloak.org/docs/latest/server_admin/index.html',
+    ping: 'https://docs.pingidentity.com/pingfederate/latest/administrators_reference_guide/pf_configuring_oauth_clients.html',
+  };
+  for (const stack of ALL_STACKS) {
+    const urls = brokered.build(stack).sources.map((s) => s.url);
+    assert.ok(urls.includes(pages[stack.idp]), stack.idp);
+  }
+});
+
+test('Atlassian tokens never ride on a browser step, and their notes name who sees them', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      for (const s of c.variants.flatMap((v) => v.steps)) {
+        if (s.from !== 'joe' && s.to !== 'joe') continue;
+        assert.ok(!s.inPlay.some((id) => id.startsWith('atlassian-')), s.title);
+        assert.ok(!(s.inspect && 'token' in s.inspect && s.inspect.token.startsWith('atlassian-')));
+      }
+    }
+  }
+  const note = (id: string) => ATLASSIAN_TOKENS.find((t) => t.id === id)?.note ?? '';
+  assert.match(
+    note('atlassian-token'),
+    /Outside agentgateway, only the Jira MCP server and Atlassian/,
+  );
+  assert.match(note('atlassian-refresh'), /sends it only to Atlassian/);
+});
+
+test('stored-token says which clients get URL-mode elicitation from connectors', () => {
+  for (const stack of ALL_STACKS) {
+    const text = storedToken.build(stack).callouts.find((n) => n.text.includes('Connectors'))?.text;
+    assert.ok(text, stack.idp);
+    assert.ok(text.includes('for clients that support it'), stack.idp);
+    assert.ok(text.includes('-32603'));
+  }
+});
+
+test('brokered keys the stored token by oid on Entra ID, and says the setting is experimental', () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    const entra = stack.idp === 'entra';
+    const prereq = c.callouts.filter((n) => n.kind === 'prereq').map((n) => n.text);
+    assert.equal(
+      prereq.some((t) => t.includes('AGW_ELICITATION_USER_ID_CLAIM to oid')),
+      entra,
+      stack.idp,
+    );
+    const chips = c.variants.flatMap((v) => v.steps.flatMap((s) => s.chips ?? []));
+    assert.equal(
+      chips.some((chip) => chip.kind === 'experimental'),
+      entra,
+      stack.idp,
+    );
+  }
+});
+
+test('brokered hands Acme Assist the identity provider tokens of its own client', () => {
+  for (const stack of ALL_STACKS) {
+    const c = brokered.build(stack);
+    const si = joeSignIn(stack.idp);
+    assert.equal(claim(c, 'joe-access', 'iss'), si.issuer);
+    assert.equal(claim(c, 'joe-access', 'aud'), si.audience);
+    assert.equal(claim(c, 'id-token', 'nonce'), undefined);
+    const client = claim(c, 'id-token', 'aud');
+    assert.notEqual(client, si.clientId);
+    assert.ok(c.yaml.text.includes(`audiences: [${si.audience}]`));
+    assert.ok(allText(c).includes(`client_id=${encodeURIComponent(String(client))}`), stack.idp);
+  }
+});
+
+test('stored-token has a main path and a revoked branch', () => {
+  for (const stack of ALL_STACKS) {
+    const ids = storedToken.build(stack).variants.map((v) => v.id);
+    assert.ok(ids.includes('main') && ids.includes('revoked'), stack.idp);
+  }
+});
+
+test('revoked hands Agent A a 400 whose JSON body has the url to open', () => {
+  for (const stack of ALL_STACKS) {
+    const steps = variant(storedToken.build(stack), 'revoked').steps;
+    const challenge = steps.find(
+      (s) => s.to === 'agent-a' && s.http?.response?.start.startsWith('HTTP/1.1 400'),
+    )?.http?.response;
+    assert.ok(challenge?.body, stack.idp);
+    const url = (JSON.parse(challenge.body) as { url?: unknown }).url;
+    assert.equal(typeof url, 'string');
+    assert.ok(String(url).startsWith('https://gateway.acme.example/oauth-issuer/consent?state='));
+    assert.equal(header(challenge, 'Content-Type'), 'application/json');
+  }
+});
+
+test("stored-token starts from Joe's access token from Sign in", () => {
+  for (const stack of ALL_STACKS) {
+    assert.deepEqual(
+      storedToken.build(stack).tokens.find((t) => t.id === 'joe-access'),
+      joeSignIn(stack.idp).accessToken,
+    );
+  }
+});
+
+test('brokered and stored-token send the start of the tokens they show', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      const shown = new Set(c.tokens.filter((t) => t.format === 'jwt').map(onWire));
+      const sent = allText(c).match(/eyJ[\w-]*…/g) ?? [];
+      assert.ok(sent.length > 0, stack.idp);
+      for (const value of sent) assert.ok(shown.has(value), `${stack.idp}: ${value}`);
+    }
+  }
+});
+
+// A sentence starts with a capital, or with agentgateway, which the narration never capitalizes.
+const sentences = (narration: string) => narration.split(/(?<=[.!?])\s+(?=[A-Z]|agentgateway\b)/);
+
+test('brokered and stored-token keep to 8 steps and 3 sentences of narration a step', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      for (const v of c.variants) {
+        assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
+        for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);
+      }
+    }
+  }
 });
 
 // The ten chapters of the plan, in order. Until all exist, overview links to the rest stay text.

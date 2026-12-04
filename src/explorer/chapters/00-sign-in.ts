@@ -1,20 +1,22 @@
 import { IDPS } from '../stack.ts';
 import type { Callout, ChapterContent, ChapterDef, Source, Stack } from '../types.ts';
 import {
+  ASSIST_CALLBACK,
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
   PRM_PROTOCOL_VERSION,
   TRUNC,
   basicAuth,
+  initialize,
   lineRange,
   onWire,
   soloDocs,
   splitUrl,
+  unauthorized,
   wire,
 } from './common.ts';
 import { FLOW, joeSignIn } from './joe.ts';
 
-const CALLBACK = 'https://assist.acme.example/callback';
 const MCP_URL = `https://${GATEWAY_HOST}/mcp`;
 const PRM_PATH = '/.well-known/oauth-protected-resource/mcp';
 
@@ -38,16 +40,6 @@ const SOURCES: Source[] = [
   soloDocs('Set up MCP auth', 'documentation/mcp/auth/setup'),
   soloDocs('Authorization code', 'documentation/security/extauth/oauth/authorization-code'),
 ];
-
-/** An MCP initialize request from the named client. */
-function initialize(client: string): string {
-  return wire(
-    '{"jsonrpc":"2.0","id":1,"method":"initialize",',
-    ` "params":{"protocolVersion":"${MCP_PROTOCOL_VERSION}",`,
-    '  "capabilities":{},',
-    `  "clientInfo":{"name":"${client}","version":"1.4.0"}}}`,
-  );
-}
 
 function build(stack: Stack): ChapterContent {
   const idp = IDPS[stack.idp];
@@ -97,7 +89,7 @@ function build(stack: Stack): ChapterContent {
   const query = [
     'response_type=code',
     `client_id=${si.clientId}`,
-    `redirect_uri=${encodeURIComponent(CALLBACK)}`,
+    `redirect_uri=${encodeURIComponent(ASSIST_CALLBACK)}`,
     `scope=${encodeURIComponent(si.scope)}`,
     `state=${FLOW.state}`,
     `nonce=${FLOW.nonce}`,
@@ -164,7 +156,7 @@ function build(stack: Stack): ChapterContent {
               },
               response: {
                 start: 'HTTP/1.1 302 Found',
-                headers: [['Location', `${CALLBACK}?code=${FLOW.code}&state=${FLOW.state}`]],
+                headers: [['Location', `${ASSIST_CALLBACK}?code=${FLOW.code}&state=${FLOW.state}`]],
               },
             },
             inPlay: [],
@@ -186,7 +178,7 @@ function build(stack: Stack): ChapterContent {
                 body: wire(
                   'grant_type=authorization_code',
                   `&code=${FLOW.code}`,
-                  `&redirect_uri=${encodeURIComponent(CALLBACK)}`,
+                  `&redirect_uri=${encodeURIComponent(ASSIST_CALLBACK)}`,
                   `&code_verifier=${FLOW.verifier}`,
                 ),
               },
@@ -314,19 +306,7 @@ function build(stack: Stack): ChapterContent {
               "agentgateway rejects the call with 401 Unauthorized. The WWW-Authenticate header points at the gateway's protected resource metadata (RFC 9728), where MCP authorization starts.",
             gatewayDoes:
               'Returns the 401 with a resource_metadata challenge, because the policy has an mcp section.',
-            http: {
-              response: {
-                start: 'HTTP/1.1 401 Unauthorized',
-                headers: [
-                  [
-                    'WWW-Authenticate',
-                    `Bearer resource_metadata="https://${GATEWAY_HOST}${PRM_PATH}"`,
-                  ],
-                  ['Content-Type', 'application/json'],
-                ],
-                body: '{"error":"unauthorized","error_description":"JWT token required"}',
-              },
-            },
+            http: { response: unauthorized(PRM_PATH) },
             inPlay: [],
             yamlLines: metadata,
           },

@@ -1,11 +1,14 @@
 import { encodeJwt } from '../tokens.ts';
-import type { Source, Token } from '../types.ts';
+import type { HttpMessage, Source, Token } from '../types.ts';
 
 /** Marks a token or value cut short for display. */
 export const TRUNC = '…';
 
 /** The public host of agentgateway in the scenario. */
 export const GATEWAY_HOST = 'gateway.acme.example';
+
+/** Where the identity provider and the gateway's OAuth issuer send Acme Assist's codes. */
+export const ASSIST_CALLBACK = 'https://assist.acme.example/callback';
 
 /**
  * The agentgateway Enterprise docs. docs.solo.io versions only LTS releases, so these links follow
@@ -36,6 +39,51 @@ export const MCP_PROTOCOL_VERSION = '2025-11-25';
 
 /** The MCP protocol version the gateway hard-codes in its protected resource metadata. */
 export const PRM_PROTOCOL_VERSION = '2025-06-18';
+
+/** An MCP initialize request from the named client. */
+export function initialize(client: string): string {
+  return wire(
+    '{"jsonrpc":"2.0","id":1,"method":"initialize",',
+    ` "params":{"protocolVersion":"${MCP_PROTOCOL_VERSION}",`,
+    '  "capabilities":{},',
+    `  "clientInfo":{"name":"${client}","version":"1.4.0"}}}`,
+  );
+}
+
+/**
+ * The gateway's answer to an MCP call without a bearer token.
+ * @param metadataPath the path of the protected resource metadata on the gateway.
+ * @returns a 401 whose challenge names that metadata.
+ */
+export function unauthorized(metadataPath: string): HttpMessage {
+  return {
+    start: 'HTTP/1.1 401 Unauthorized',
+    headers: [
+      ['WWW-Authenticate', `Bearer resource_metadata="https://${GATEWAY_HOST}${metadataPath}"`],
+      ['Content-Type', 'application/json'],
+    ],
+    body: '{"error":"unauthorized","error_description":"JWT token required"}',
+  };
+}
+
+/**
+ * A query string as the controller writes one with Go's `url.Values.Encode`, which is how the
+ * OAuth issuer of agentgateway Enterprise builds its redirects: keys sorted, `~` kept, `*` encoded
+ * as `%2A` and a space as `+`. `TRUNC` stays readable.
+ * @param params the parameters.
+ * @returns the query, without the leading `?`.
+ */
+export function sortedQuery(params: Record<string, string>): string {
+  const escape = (value: string) =>
+    encodeURIComponent(value)
+      .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+      .replaceAll('%20', '+')
+      .replaceAll(encodeURIComponent(TRUNC), TRUNC);
+  return Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${escape(params[key])}`)
+    .join('&');
+}
 
 /** Splits `https://host/path` into host and path without percent-encoding placeholders. */
 export function splitUrl(url: string): { host: string; path: string } {
