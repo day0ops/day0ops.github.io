@@ -76,3 +76,17 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 export function isPlainClick(e: MouseEvent): boolean {
   return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
+
+/**
+ * Intercepts plain clicks on a link to select in place instead of navigating; modified clicks
+ * keep browser behaviour (new tab, copy link).
+ * @param el the link, HTML or SVG.
+ * @param select called on a plain click.
+ */
+export function selectOnPlainClick(el: Element, select: () => void): void {
+  el.addEventListener('click', (e) => {
+    if (!(e instanceof MouseEvent) || !isPlainClick(e)) return;
+    e.preventDefault();
+    select();
+  });
+}

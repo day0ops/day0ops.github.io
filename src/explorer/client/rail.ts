@@ -1,4 +1,4 @@
-import { h, isPlainClick } from './dom.ts';
+import { h, selectOnPlainClick, svg } from './dom.ts';
 
 export interface RailItem {
   slug: string;
@@ -10,17 +10,47 @@ export interface RailItem {
   href: string;
 }
 
+function overviewLink(slug: string, href: string): HTMLAnchorElement {
+  return h(
+    'a',
+    { href, 'data-slug': slug },
+    h(
+      'span',
+      { class: 'rail-num' },
+      svg(
+        'svg',
+        { class: 'icon', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+        svg('circle', { cx: 3.5, cy: 8, r: 2 }),
+        svg('circle', { cx: 12.5, cy: 3.5, r: 2 }),
+        svg('circle', { cx: 12.5, cy: 12.5, r: 2 }),
+        svg('path', { d: 'M5.3 7.1l5.4-2.7M5.3 8.9l5.4 2.7' }),
+      ),
+    ),
+    h(
+      'span',
+      { class: 'rail-text' },
+      h('span', { class: 'rail-title' }, 'Overview'),
+      h('span', { class: 'rail-flow' }, 'Cast and flow guide'),
+    ),
+  );
+}
+
 /**
- * Renders the chapter list. Modified clicks keep browser behaviour (new tab, copy link).
+ * Renders the Overview entry and the chapter list. Modified clicks keep browser behaviour (new
+ * tab, copy link).
  * @param el the rail container.
+ * @param overview the landing view's slug and link, listed first.
  * @param items chapters in display order.
- * @param onSelect called with the chapter slug on a plain click.
+ * @param onSelect called with the overview or chapter slug on a plain click.
  */
 export function renderRail(
   el: HTMLElement,
+  overview: { slug: string; href: string },
   items: RailItem[],
   onSelect: (slug: string) => void,
 ): void {
+  const home = overviewLink(overview.slug, overview.href);
+  selectOnPlainClick(home, () => onSelect(overview.slug));
   const links = items.map((item) => {
     const link = h(
       'a',
@@ -39,24 +69,20 @@ export function renderRail(
         h('span', { class: 'rail-flow' }, item.flow),
       ),
     );
-    link.addEventListener('click', (e) => {
-      if (!isPlainClick(e)) return;
-      e.preventDefault();
-      onSelect(item.slug);
-    });
+    selectOnPlainClick(link, () => onSelect(item.slug));
     return h('li', {}, link);
   });
   el.replaceChildren(
     h('h2', { class: 'rail-heading', id: 'rail-heading' }, 'Chapters'),
-    h('ol', {}, ...links),
+    h('ol', {}, h('li', {}, home), ...links),
   );
   el.setAttribute('aria-labelledby', 'rail-heading');
 }
 
 /**
- * Marks the active chapter and, when the rail scrolls sideways, brings it into view.
+ * Marks the active entry and, when the rail scrolls sideways, brings it into view.
  * @param el the rail container.
- * @param slug the active chapter slug, or 'overview' for none.
+ * @param slug the active chapter slug, or the overview's.
  */
 export function setRailActive(el: HTMLElement, slug: string): void {
   let active: HTMLElement | null = null;

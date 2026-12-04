@@ -5,12 +5,13 @@ import type { KeyTarget } from '../state.ts';
 import type { Action, ChapterContent, Stack, Step, Variant, ViewState } from '../types.ts';
 import { bindControls, updateControls } from './controls.ts';
 import { renderDiagram, revealDiagramStep, setDiagramStep } from './diagram.ts';
-import { byId, h, isPlainClick, setChildren } from './dom.ts';
+import { byId } from './dom.ts';
 import { isDrawerOpen, renderDrawer, setDrawerOpen, setDrawerStep } from './drawer.ts';
 import type { DrawerYaml } from './drawer.ts';
 import { renderInspector, renderTokensInPlay, setTokensFocus } from './inspector.ts';
 import type { InspectTarget } from './inspector.ts';
 import { renderCallouts, renderChips, renderNarration, renderSources } from './narration.ts';
+import { renderOverview } from './overview.ts';
 import { bindPickers, renderVariantSwitch, setPickers, setVariantSwitch } from './pickers.ts';
 import { renderRail, setRailActive } from './rail.ts';
 
@@ -36,6 +37,7 @@ let picked: string | null = null;
 // unchanged parts survives.
 const shown: {
   contents?: Map<string, ChapterContent>;
+  overview?: Map<string, ChapterContent>;
   content?: ChapterContent;
   variant?: Variant;
   yaml?: DrawerYaml;
@@ -90,6 +92,11 @@ function hrefFor(next: ViewState): string {
   const defaultVariant = contents.get(next.chapter)?.variants[0]?.id ?? null;
   const { search, hash } = formatLocation(next, defaultVariant);
   return `${location.pathname}${search}${hash}`;
+}
+
+/** Link to the start of a chapter, one of its variants or the overview, for the current stack. */
+function chapterHref(slug: string, variant: string | null = null): string {
+  return hrefFor({ ...view, chapter: slug, variant, step: 0 });
 }
 
 function writeLocation(mode: 'push' | 'replace'): void {
@@ -191,8 +198,8 @@ function nextStep(): void {
   if (!done) commit(next, 'replace');
 }
 
-function goToChapter(slug: string): void {
-  if (slug !== view.chapter) commit({ ...view, chapter: slug, variant: null, step: 0 }, 'push');
+function goToChapter(slug: string, variant: string | null = null): void {
+  if (slug !== view.chapter) commit({ ...view, chapter: slug, variant, step: 0 }, 'push');
 }
 
 function goToVariant(id: string): void {
@@ -294,36 +301,6 @@ function revealInspector(): void {
   });
 }
 
-/** Renders the landing shown before the first chapter. */
-function renderOverview(el: HTMLElement): void {
-  const first = CHAPTERS[0];
-  let start: HTMLAnchorElement | null = null;
-  if (first) {
-    const target = { ...view, chapter: first.slug, variant: null, step: 0 };
-    start = h(
-      'a',
-      { class: 'btn primary', href: hrefFor(target) },
-      `Start with chapter ${first.n}: ${first.title}`,
-    );
-    start.addEventListener('click', (e) => {
-      if (!isPlainClick(e)) return;
-      e.preventDefault();
-      goToChapter(first.slug);
-    });
-  }
-  setChildren(
-    el,
-    h('p', { class: 'kicker' }, 'Overview'),
-    h('h2', {}, 'One incident, hop by hop'),
-    h(
-      'p',
-      { class: 'overview-text' },
-      "Each chapter follows one request from Joe Blogg's agent through agentgateway: who calls whom, which token travels, and what the gateway checks on the way.",
-    ),
-    start,
-  );
-}
-
 /**
  * In two columns, scrolls the page so the active row and the controls sit below the sticky
  * TopBar, and starts the step's narration and inspector at their top. The right column stays
@@ -420,6 +397,7 @@ function render(): void {
   if (shown.contents !== contents) {
     renderRail(
       rail,
+      { slug: OVERVIEW, href: chapterHref(OVERVIEW) },
       CHAPTERS.map((def) => {
         const content = contents.get(def.slug)!;
         return {
@@ -428,7 +406,7 @@ function render(): void {
           title: def.title,
           flow: content.flow,
           warn: content.banner !== undefined,
-          href: hrefFor({ ...view, chapter: def.slug, variant: null, step: 0 }),
+          href: chapterHref(def.slug),
         };
       }),
       goToChapter,
@@ -444,8 +422,27 @@ function render(): void {
   byId('overview').hidden = isChapter;
   byId('chapter-view').hidden = !isChapter;
   byId('sources').hidden = !isChapter;
-  if (isChapter) renderChapter(content, variant);
-  else renderOverview(byId('overview'));
+  if (isChapter) {
+    renderChapter(content, variant);
+  } else if (shown.overview !== contents) {
+    // Its links carry the stack, so it is rebuilt only when the stack changes.
+    renderOverview(
+      byId('overview'),
+      view.stack,
+      CHAPTERS.map((def) => ({
+        slug: def.slug,
+        n: def.n,
+        title: def.title,
+        href: chapterHref(def.slug),
+        variants: contents.get(def.slug)!.variants.map((v) => ({
+          id: v.id,
+          href: chapterHref(def.slug, v.id),
+        })),
+      })),
+      goToChapter,
+    );
+    shown.overview = contents;
+  }
   syncControls();
 
   const root = byId('explorer');

@@ -2,11 +2,15 @@
 import Explorer from '../../layouts/Explorer.astro';
 import { CHAPTERS } from '../../explorer/chapters/index.ts';
 import { GLOSSARY } from '../../explorer/glossary.ts';
+import { CAST_EDGES, CAST_GROUPS, CAST_NODES, WHICH_FLOW_WHEN } from '../../explorer/overview.ts';
 import { CLOUDS, IDPS } from '../../explorer/stack.ts';
-import { validateChapters } from '../../explorer/validate.ts';
+import { validateChapters, validateOverview } from '../../explorer/validate.ts';
 import '../../explorer/explorer.css';
 
-const errors = validateChapters(CHAPTERS, GLOSSARY);
+const errors = [
+  ...validateChapters(CHAPTERS, GLOSSARY),
+  ...validateOverview({ WHICH_FLOW_WHEN, CAST_GROUPS, CAST_NODES, CAST_EDGES }),
+];
 if (errors.length > 0) throw new Error(errors.join('\n'));
 ---
 

@@ -3,7 +3,15 @@ import { test } from 'node:test';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
 import { GLOSSARY } from '../../src/explorer/glossary.ts';
-import { ALL_STACKS } from '../../src/explorer/stack.ts';
+import {
+  CAST_EDGES,
+  CAST_NODES,
+  WHICH_FLOW_WHEN,
+  castNodes,
+  guideRefs,
+} from '../../src/explorer/overview.ts';
+import type { ChapterRef } from '../../src/explorer/overview.ts';
+import { ALL_STACKS, CLOUDS, IDPS } from '../../src/explorer/stack.ts';
 import { validateChapters } from '../../src/explorer/validate.ts';
 import type { ChapterContent, Stack } from '../../src/explorer/types.ts';
 
@@ -201,4 +209,79 @@ test('xaa leg 1 authenticates as the client the ID token was issued to', () => {
     assert.ok(clientId);
     assert.equal(aud?.value, clientId);
   }
+});
+
+// The ten chapters of the plan, in order. Until all exist, overview links to the rest stay text.
+const PLANNED = [
+  'sign-in',
+  'spiffe',
+  'brokered',
+  'delegation',
+  'multi-hop',
+  'wimse',
+  'xaa',
+  'stored-token',
+  'connectors',
+  'models',
+];
+const overviewSlugs = [
+  ...WHICH_FLOW_WHEN.flatMap((row) => row.chapters.map((ref) => ref.slug)),
+  ...CAST_NODES.flatMap((node) => (node.chapter ? [node.chapter] : [])),
+];
+
+test('the overview links every chapter that exists', () => {
+  assert.equal(WHICH_FLOW_WHEN.length, 8);
+  for (const { slug } of CHAPTERS) assert.ok(overviewSlugs.includes(slug), `${slug} is not linked`);
+});
+
+test('the overview names only planned chapters', () => {
+  for (const slug of [...overviewSlugs, ...CHAPTERS.map((c) => c.slug)]) {
+    assert.ok(PLANNED.includes(slug), `${slug} is not a planned chapter`);
+  }
+});
+
+test('the guide sends IdP-trusting APIs to the IdP exchange variant, and Entra also to its swap', () => {
+  for (const stack of ALL_STACKS) {
+    const expected: ChapterRef[] = [
+      { slug: 'delegation', variant: 'idp-trust', note: 'IdP exchange variant' },
+    ];
+    if (stack.idp === 'entra') expected.push({ slug: 'xaa', note: 'Entra ID', idps: ['entra'] });
+    assert.deepEqual(
+      guideRefs(WHICH_FLOW_WHEN[1]!, stack),
+      expected,
+      `${stack.idp}/${stack.cloud}`,
+    );
+  }
+});
+
+test('every stack a guide variant shows for has that variant, once its chapter exists', () => {
+  for (const row of WHICH_FLOW_WHEN) {
+    for (const stack of ALL_STACKS) {
+      for (const ref of guideRefs(row, stack)) {
+        const def = CHAPTERS.find((c) => c.slug === ref.slug);
+        // Like every link to a chapter not written yet, this waits until the chapter exists.
+        if (!ref.variant || !def) continue;
+        const found = def.build(stack).variants.some((v) => v.id === ref.variant);
+        assert.ok(
+          found,
+          `${ref.slug} has no variant ${ref.variant} for ${stack.idp}/${stack.cloud}`,
+        );
+      }
+    }
+  }
+});
+
+test('cast edges join its nodes, and Acme Assist calls agentgateway itself', () => {
+  const ids = CAST_NODES.map((node) => node.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const edge of CAST_EDGES) {
+    assert.ok(ids.includes(edge.from) && ids.includes(edge.to), `${edge.from} -> ${edge.to}`);
+  }
+  assert.ok(CAST_EDGES.some((edge) => edge.from === 'assist' && edge.to === 'gateway'));
+});
+
+test('the cast names the IdP and model of the stack', () => {
+  const nodes = castNodes({ idp: 'ping', cloud: 'gcp' });
+  assert.equal(nodes.find((node) => node.id === 'idp')?.label, IDPS.ping.name);
+  assert.equal(nodes.find((node) => node.id === 'model')?.label, CLOUDS.gcp.name);
 });

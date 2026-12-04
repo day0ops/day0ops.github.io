@@ -1,11 +1,13 @@
-// Local smoke test for /agent-identity/: drives every stack, chapter, variant and step in dist/
-// in both themes, then checks layout overflow, the drawer, presentation mode and playback.
+// Local smoke test for /agent-identity/: drives the overview and every stack, chapter, variant and
+// step in dist/ in both themes, then checks layout overflow, the drawer, presentation mode and
+// playback.
 import { createServer } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import puppeteer from 'puppeteer';
 import { CHAPTERS } from '../src/explorer/chapters/index.ts';
-import { ALL_STACKS, DEFAULT_STACK } from '../src/explorer/stack.ts';
+import { CAST_NODES, WHICH_FLOW_WHEN, guideRefs } from '../src/explorer/overview.ts';
+import { ALL_STACKS, CLOUDS, DEFAULT_STACK, IDPS } from '../src/explorer/stack.ts';
 
 const DIST = resolve('dist');
 const BAD_TEXT = ['undefined', 'NaN', '[object Object]'];
@@ -23,6 +25,7 @@ const RAW_CAPTION = 'Illustrative token. The signature is not real.';
 const YAML_CAPTION = 'Names and hosts are illustrative.';
 // The player advances every 2400 ms at 1x.
 const STEP_MS_2X = 1200;
+const SLUGS = CHAPTERS.map((c) => c.slug);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -146,6 +149,112 @@ function* states(stacks) {
       }
     }
   }
+}
+
+/** Text of the page, the explorer and every SVG attribute, for the bad-text scan. */
+function pageText(page) {
+  return page.evaluate(() => {
+    const attrs = [...document.querySelectorAll('#explorer svg *')].flatMap((el) =>
+      [...el.attributes].map((a) => a.value),
+    );
+    return [
+      document.body.innerText,
+      document.getElementById('explorer')?.textContent ?? '',
+      ...attrs,
+    ].join('\n');
+  });
+}
+
+// The three renderings of the cast: both maps and the phone list.
+const CAST_VIEWS = [
+  '#overview svg.cast-map[data-layout="wide"]',
+  '#overview svg.cast-map[data-layout="compact"]',
+  '#overview .cast-list',
+];
+
+/** The landing: rail entry, cast, flow guide and start button, named for the stack. */
+async function checkOverview(page, where, stack) {
+  const view = await readView(page);
+  if (view.chapter !== 'overview') fail(where, `data-chapter is "${view.chapter}"`);
+  const got = await page.evaluate((views) => {
+    const shown = (el) => el !== null && el.getClientRects().length > 0;
+    const start = document.querySelector('#overview a.start');
+    return {
+      current: document
+        .querySelector('#rail a[data-slug="overview"]')
+        ?.getAttribute('aria-current'),
+      overview: shown(document.getElementById('overview')),
+      chapter: shown(document.getElementById('chapter-view')),
+      casts: views.map((selector) => {
+        const cast = document.querySelector(selector);
+        const label = (id) =>
+          cast?.querySelector(`[data-node="${id}"] :is(.node-label, .cast-name)`)?.textContent;
+        return {
+          selector,
+          shown: shown(cast),
+          nodes: [...(cast?.querySelectorAll('[data-node]') ?? [])].map((el) => el.dataset.node),
+          linked: [...(cast?.querySelectorAll('a[data-node]') ?? [])].map(
+            (el) => `${el.dataset.node}:${el.dataset.chapter}`,
+          ),
+          idp: label('idp'),
+          model: label('model'),
+        };
+      }),
+      rows: [...document.querySelectorAll('#overview .flow-guide tbody tr')].map(
+        (tr) => tr.textContent,
+      ),
+      rowLinks: [...document.querySelectorAll('#overview .flow-guide a[data-chapter]')].map(
+        (el) => `${el.dataset.chapter} ${el.getAttribute('href')}`,
+      ),
+      start: start ? `${start.textContent?.trim()} ${start.getAttribute('href')}` : null,
+    };
+  }, CAST_VIEWS);
+  if (got.current !== 'page') fail(where, `rail Overview entry has aria-current "${got.current}"`);
+  if (!got.overview || got.chapter) fail(where, 'the overview is not the view shown');
+  if (!got.casts.some((cast) => cast.shown)) fail(where, 'no cast map or list is shown');
+  const ids = CAST_NODES.map((node) => node.id);
+  const linked = CAST_NODES.filter((node) => SLUGS.includes(node.chapter)).map(
+    (node) => `${node.id}:${node.chapter}`,
+  );
+  for (const cast of got.casts) {
+    const at = `${where} ${cast.selector}`;
+    if (cast.nodes.join() !== ids.join()) fail(at, `cast nodes [${cast.nodes}]`);
+    if (cast.linked.join() !== linked.join()) {
+      fail(at, `linked nodes [${cast.linked}], expected [${linked}]`);
+    }
+    if (cast.idp !== IDPS[stack.idp].name) fail(at, `IdP node reads "${cast.idp}"`);
+    if (cast.model !== CLOUDS[stack.cloud].name) fail(at, `model node reads "${cast.model}"`);
+  }
+  if (got.rows.length !== WHICH_FLOW_WHEN.length)
+    fail(where, `flow guide has ${got.rows.length} rows`);
+  for (const [i, row] of WHICH_FLOW_WHEN.entries()) {
+    const shown = guideRefs(row, stack);
+    for (const ref of row.chapters) {
+      const has = got.rows[i]?.includes(`(${ref.note})`);
+      if (ref.note && has !== shown.includes(ref)) {
+        fail(where, `flow guide row ${i + 1} ${has ? 'shows' : 'lacks'} "(${ref.note})"`);
+      }
+    }
+  }
+  const query = `/agent-identity/?idp=${stack.idp}&cloud=${stack.cloud}`;
+  const refs = WHICH_FLOW_WHEN.flatMap((row) => guideRefs(row, stack));
+  const rowLinks = refs
+    .filter((ref) => SLUGS.includes(ref.slug))
+    .map((ref) => {
+      const def = CHAPTERS.find((c) => c.slug === ref.slug);
+      const variants = def.build(stack).variants.map((v) => v.id);
+      // The first variant is the chapter's default, which the link leaves out.
+      const deep = ref.variant && variants.indexOf(ref.variant) > 0 ? `${ref.variant}/` : '';
+      return `${ref.slug} ${query}#${ref.slug}/${deep}1`;
+    });
+  if (got.rowLinks.join() !== rowLinks.join()) {
+    fail(where, `flow guide links [${got.rowLinks}], expected [${rowLinks}]`);
+  }
+  const first = CHAPTERS[0];
+  const start = `Start with chapter ${first.n} ${query}#${first.slug}/1`;
+  if (got.start !== start) fail(where, `start button is "${got.start}"`);
+  const text = await pageText(page);
+  for (const bad of BAD_TEXT) if (text.includes(bad)) fail(where, `page text contains "${bad}"`);
 }
 
 async function checkState(page, where, stack, slug, variant, step) {
@@ -288,7 +397,9 @@ async function walkStates(browser, base, theme) {
     const query = `?idp=${stack.idp}&cloud=${stack.cloud}`;
     if (query !== loaded) {
       await load(page, `${base}${query}`, where, theme);
+      await checkOverview(page, `${theme} ${stack.idp}/${stack.cloud} overview`, stack);
       loaded = query;
+      checked++;
     }
     await visit(page, where, chapter.slug, variant.id, step);
     await checkState(page, where, stack, chapter.slug, variant.id, step);
@@ -426,6 +537,72 @@ async function checkHyphenBreaks(page, where) {
   for (const text of split) fail(where, `"${text}" wraps at a hyphen`);
 }
 
+/** The overview shows exactly one rendering of the cast, and the flow guide. */
+async function checkOverviewLayout(page, where) {
+  const got = await page.evaluate((views) => {
+    const shown = (selector) => document.querySelector(selector)?.getClientRects().length > 0;
+    return { casts: views.filter(shown), guide: shown('#overview .flow-guide') };
+  }, CAST_VIEWS);
+  if (got.casts.length !== 1) fail(where, `cast renderings shown: [${got.casts}]`);
+  if (!got.guide) fail(where, 'flow guide is not shown');
+}
+
+// Laptop and projector sizes a presenter uses, then short screens (phones in landscape, a landscape
+// tablet) where the map must scroll rather than shrink. `fits`: the whole cast card fits the
+// viewport, so one scroll brings it into view. `shows`: a map wherever one is legible, the list
+// only on phones.
+const FIT_CHECKS = [
+  { width: 1280, height: 800, present: false, fits: true, shows: 'map' },
+  { width: 1280, height: 800, present: true, fits: true, shows: 'map' },
+  { width: 1366, height: 768, present: false, fits: true, shows: 'map' },
+  { width: 1366, height: 768, present: true, fits: true, shows: 'map' },
+  { width: 1024, height: 768, present: false, fits: true, shows: 'map' },
+  { width: 1024, height: 768, present: true, fits: true, shows: 'map' },
+  { width: 768, height: 1024, present: false, fits: true, shows: 'map' },
+  { width: 375, height: 812, present: false, fits: false, shows: 'list' },
+  { width: 844, height: 390, present: false, fits: false, shows: 'map' },
+  { width: 844, height: 390, present: true, fits: false, shows: 'map' },
+  { width: 812, height: 375, present: false, fits: false, shows: 'map' },
+  { width: 915, height: 412, present: false, fits: false, shows: 'map' },
+  { width: 1024, height: 600, present: false, fits: false, shows: 'map' },
+  { width: 1024, height: 600, present: true, fits: false, shows: 'map' },
+];
+// Smallest on-screen size of a map sub-label, in px.
+const MIN_SUB_PX = 9;
+
+/** The cast card fits presenter viewports, and the map shows at a legible size where it fits. */
+async function checkOverviewFit(browser, base) {
+  const page = await openPage(browser, 'dark');
+  for (const { width, height, present, fits, shows } of FIT_CHECKS) {
+    const where = `${width}x${height}${present ? ' present' : ''} cast fit`;
+    await page.setViewport({ width, height });
+    await load(page, base, where, 'dark');
+    if (present) await page.keyboard.press('p');
+    const got = await page.evaluate(() => {
+      const shown = (el) => el !== null && el.getClientRects().length > 0;
+      const map = [...document.querySelectorAll('#overview svg.cast-map')].find(shown);
+      const sub = map?.querySelector('.node-sub');
+      return {
+        card: document.querySelector('#overview .cast')?.getBoundingClientRect().height,
+        viewport: document.documentElement.clientHeight,
+        map: Boolean(map),
+        list: shown(document.querySelector('#overview .cast-list')),
+        // getScreenCTM includes presentation zoom; the computed font size does not.
+        subPx: sub ? parseFloat(getComputedStyle(sub).fontSize) * map.getScreenCTM().a : null,
+      };
+    });
+    if (fits && !(got.card <= got.viewport)) {
+      fail(where, `cast card is ${got.card?.toFixed(0)}px tall, viewport ${got.viewport}px`);
+    }
+    if (shows === 'map' && (!got.map || got.list)) fail(where, 'the cast list shows, not a map');
+    if (shows === 'list' && (got.map || !got.list)) fail(where, 'a cast map shows, not the list');
+    if (got.subPx !== null && got.subPx < MIN_SUB_PX) {
+      fail(where, `map sub-labels render at ${got.subPx.toFixed(1)}px`);
+    }
+  }
+  await page.close();
+}
+
 /** No page-level horizontal overflow at each viewport, in and out of presentation mode. */
 async function checkLayout(browser, base) {
   const page = await openPage(browser, 'dark');
@@ -445,7 +622,9 @@ async function checkLayout(browser, base) {
           if (shown.present !== 'true') fail(mode, 'p did not set data-present');
           if (shown.topbar !== 0 || shown.rail !== 0) fail(mode, 'topbar or rail still shown');
         }
-        await checkOverflow(page, `${mode} ${stack.idp}/${stack.cloud} overview`);
+        const overview = `${mode} ${stack.idp}/${stack.cloud} overview`;
+        await checkOverflow(page, overview);
+        await checkOverviewLayout(page, overview);
         let drawerOpen = false;
         for (const { where, chapter, variant, step } of states([stack])) {
           const at = `${mode} ${where}`;
@@ -700,6 +879,127 @@ async function checkPlayback(browser, base) {
   await page.close();
 }
 
+/** Keys, pickers and links in and out of the overview. */
+async function checkOverviewNav(browser, base) {
+  const page = await openPage(browser, 'dark');
+  const okta = `${base}?idp=okta&cloud=aws`;
+  const first = CHAPTERS[0];
+  const label = (id) =>
+    page.$eval(`#overview [data-node="${id}"] .node-label`, (el) => el.textContent);
+  const expectView = async (where, before, chapter, step) => {
+    await waitForRender(page, where, before.render);
+    const view = await readView(page);
+    if (view.chapter !== chapter) fail(where, `data-chapter is "${view.chapter}", not ${chapter}`);
+    if (step !== undefined && view.step !== step) fail(where, `data-step is ${view.step}`);
+  };
+
+  await attempt('] from the overview', async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    const before = await readView(page);
+    await page.keyboard.press(']');
+    await expectView(where, before, first.slug, '1');
+  });
+
+  await attempt('[ from the first chapter', async (where) => {
+    await page.goto(`${okta}#${first.slug}/2`, { waitUntil: 'load' });
+    const before = await readView(page);
+    await page.keyboard.press('[');
+    await expectView(where, before, 'overview');
+    const hash = await page.evaluate(() => location.hash);
+    if (hash !== '') fail(where, `hash is "${hash}"`);
+  });
+
+  await attempt('pickers on the overview', async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    let before = await readView(page);
+    await page.select('#idp-picker', 'keycloak');
+    await expectView(where, before, 'overview');
+    if ((await label('idp')) !== IDPS.keycloak.name)
+      fail(where, `IdP reads "${await label('idp')}"`);
+    before = await readView(page);
+    await page.select('#cloud-picker', 'azure');
+    await expectView(where, before, 'overview');
+    const model = await label('model');
+    if (model !== CLOUDS.azure.name) fail(where, `model reads "${model}"`);
+    const href = await page.$eval('#overview a.start', (el) => el.getAttribute('href'));
+    if (!href?.includes('?idp=keycloak&cloud=azure')) fail(where, `start href is ${href}`);
+  });
+
+  const node = CAST_NODES.find((n) => SLUGS.includes(n.chapter));
+  const wide = '#overview svg.cast-map[data-layout="wide"]';
+  await attempt(`cast node ${node.id} by click, then Back`, async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    let before = await readView(page);
+    await page.click(`${wide} a[data-node="${node.id}"]`);
+    await expectView(where, before, node.chapter, '1');
+    before = await readView(page);
+    await page.goBack();
+    await expectView(where, before, 'overview');
+  });
+
+  await attempt(`cast node ${node.id} by keyboard`, async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    const target = `${wide} a[data-node="${node.id}"]`;
+    let focused = false;
+    for (let i = 0; i < 40 && !focused; i++) {
+      await page.keyboard.press('Tab');
+      focused = await page.evaluate((sel) => document.activeElement?.matches(sel), target);
+    }
+    if (!focused) throw new Error(`Tab never reached ${target}`);
+    const before = await readView(page);
+    await page.keyboard.press('Enter');
+    await expectView(where, before, node.chapter, '1');
+  });
+
+  await attempt('pending cast nodes take no focus', async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    const linked = CAST_NODES.filter((n) => SLUGS.includes(n.chapter)).length;
+    for (const selector of CAST_VIEWS) {
+      const focusable = await page.$$eval(
+        `${selector} :is(a[href], [tabindex])`,
+        (els) => els.length,
+      );
+      if (focusable !== linked) {
+        fail(where, `${selector}: ${focusable} focusable nodes, expected ${linked}`);
+      }
+    }
+  });
+
+  await attempt(`cast list ${node.id} on a phone`, async (where) => {
+    await page.setViewport(VIEWPORTS[2]);
+    await page.goto(okta, { waitUntil: 'load' });
+    const before = await readView(page);
+    await page.click(`#overview .cast-list a[data-node="${node.id}"]`);
+    await expectView(where, before, node.chapter, '1');
+    await page.setViewport(VIEWPORTS[0]);
+  });
+
+  await attempt('flow guide link', async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    const slug = WHICH_FLOW_WHEN.flatMap((row) => guideRefs(row, DEFAULT_STACK)).find((ref) =>
+      SLUGS.includes(ref.slug),
+    ).slug;
+    const before = await readView(page);
+    await page.click(`#overview .flow-guide a[data-chapter="${slug}"]`);
+    await expectView(where, before, slug, '1');
+  });
+
+  await attempt('start button', async (where) => {
+    await page.goto(okta, { waitUntil: 'load' });
+    const before = await readView(page);
+    await page.click('#overview a.start');
+    await expectView(where, before, first.slug, '1');
+  });
+
+  await attempt('rail Overview entry', async (where) => {
+    await page.goto(`${okta}#${first.slug}/3`, { waitUntil: 'load' });
+    const before = await readView(page);
+    await page.click('#rail a[data-slug="overview"]');
+    await expectView(where, before, 'overview');
+  });
+  await page.close();
+}
+
 /** Runs one interaction check; a thrown error (a missing element, say) is a failure. */
 async function attempt(where, check) {
   try {
@@ -850,10 +1150,12 @@ try {
   for (const theme of THEMES) checked += await walkStates(browser, base, theme);
   await checkLayout(browser, base);
   await checkStepReveal(browser, base);
+  await checkOverviewFit(browser, base);
   await checkPickerSwitch(browser, base);
   await checkPlayToEnd(browser, base);
   await checkPlayback(browser, base);
   await checkInteractions(browser, base);
+  await checkOverviewNav(browser, base);
 } finally {
   await browser.close();
   server.close();

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import {
+  CAST_EDGES,
+  CAST_GROUPS,
+  CAST_NODES,
+  WHICH_FLOW_WHEN,
+} from '../../src/explorer/overview.ts';
 import { ALL_STACKS } from '../../src/explorer/stack.ts';
-import { validateChapters } from '../../src/explorer/validate.ts';
+import { validateChapters, validateOverview } from '../../src/explorer/validate.ts';
 import type { ChapterContent, ChapterDef, Step } from '../../src/explorer/types.ts';
 
 const GLOSSARY = { iss: 'issuer', sub: 'subject', custom: 'custom term' };
@@ -301,6 +307,15 @@ test('scans chapter titles and glossary values for leaks', () => {
   assertMessage(titled, 'leak', 'Bob');
   const glossary = validateChapters([chapter()], { ...GLOSSARY, iss: 'issuer \u2014 here' });
   assert.ok(glossary.some((m) => m.startsWith('glossary [iss] leak')));
+});
+
+test('scans the overview data for leaks', () => {
+  assert.deepEqual(validateOverview({ WHICH_FLOW_WHEN, CAST_GROUPS, CAST_NODES, CAST_EDGES }), []);
+  const messages = validateOverview({ rows: [{ situation: 'Bob asks' }] });
+  assert.ok(
+    messages.some((m) => m.startsWith('overview leak') && m.includes('Bob')),
+    messages[0],
+  );
 });
 
 test('reports reversed yamlLines distinctly', () => {

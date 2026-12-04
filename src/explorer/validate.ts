@@ -33,6 +33,15 @@ function findLeaks(text: string): string[] {
   return messages;
 }
 
+/**
+ * Scans the overview's data, which the page shows as text, for leaks.
+ * @param overview the overview's guide rows and cast.
+ * @returns one message per leak, prefixed `overview`; empty when clean.
+ */
+export function validateOverview(overview: unknown): string[] {
+  return findLeaks(JSON.stringify(overview)).map((e) => `overview ${e}`);
+}
+
 function duplicates(ids: string[]): string[] {
   return ids.filter((id, i) => ids.indexOf(id) !== i);
 }
