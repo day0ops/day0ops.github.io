@@ -111,11 +111,16 @@ function checkContent(content: ChapterContent, glossary: Record<string, string>)
   return errors;
 }
 
+/** The explorer has exactly this many chapters, numbered from 0. */
+const CHAPTER_COUNT = 10;
+
 /**
- * Validates chapter data for every IdP and cloud combination.
+ * Validates chapter data for every IdP and cloud combination, and that the chapters are numbered
+ * exactly 0 to 9.
  * @param chapters Chapter definitions in display order.
  * @param glossary Claim definitions, keyed by term.
- * @returns Messages prefixed `<slug> [<idp>/<cloud>]`; empty when everything is valid.
+ * @returns Messages prefixed `<slug> [<idp>/<cloud>]`, `glossary [<term>]` or `chapters`; empty
+ *   when everything is valid.
  */
 export function validateChapters(
   chapters: ChapterDef[],
@@ -137,6 +142,9 @@ export function validateChapters(
         chapterErrors.push(`duplicate slug ${chapter.slug}`);
       }
       const earlier = chapters.slice(0, index);
+      if (!Number.isInteger(chapter.n) || chapter.n < 0 || chapter.n >= CHAPTER_COUNT) {
+        chapterErrors.push(`n ${chapter.n} is outside 0-${CHAPTER_COUNT - 1}`);
+      }
       if (earlier.some((c) => c.n === chapter.n)) chapterErrors.push(`duplicate n ${chapter.n}`);
       else if (earlier.some((c) => c.n > chapter.n)) {
         chapterErrors.push(`n ${chapter.n} is out of order`);
@@ -154,6 +162,9 @@ export function validateChapters(
       report(checkContent(content, glossary));
     }
   });
+  for (let n = 0; n < CHAPTER_COUNT; n++) {
+    if (!chapters.some((c) => c.n === n)) messages.push(`chapters missing n ${n}`);
+  }
   for (const [term, text] of Object.entries(glossary)) {
     for (const e of findLeaks(text)) messages.push(`glossary [${term}] ${e}`);
   }

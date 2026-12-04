@@ -68,7 +68,7 @@ function content(): ChapterContent {
 function chapter(mutate: (c: ChapterContent) => void = () => {}, over: Partial<ChapterDef> = {}) {
   return {
     slug: 'demo',
-    n: 1,
+    n: 0,
     title: 'Demo',
     build: () => {
       const c = content();
@@ -79,8 +79,13 @@ function chapter(mutate: (c: ChapterContent) => void = () => {}, over: Partial<C
   } satisfies ChapterDef;
 }
 
+// With the fixture as chapter 0, these make the ten chapters the validator requires.
+const OTHERS = Array.from({ length: 9 }, (_, i) =>
+  chapter(() => {}, { slug: `other-${i + 1}`, n: i + 1 }),
+);
+
 function run(mutate: (c: ChapterContent) => void) {
-  return validateChapters([chapter(mutate)], GLOSSARY);
+  return validateChapters([chapter(mutate), ...OTHERS], GLOSSARY);
 }
 
 function assertMessage(messages: string[], ...parts: string[]) {
@@ -110,6 +115,23 @@ test('rejects duplicate and invalid slugs', () => {
   );
   const bad = validateChapters([chapter(() => {}, { slug: 'Bad_Slug' })], GLOSSARY);
   assert.ok(bad.some((m) => m.startsWith('Bad_Slug [okta/aws] ') && m.includes('invalid slug')));
+});
+
+test('requires exactly chapters 0 to 9', () => {
+  const book = [chapter(), ...OTHERS];
+  assert.deepEqual(
+    validateChapters(
+      book.filter((c) => c.n !== 4),
+      GLOSSARY,
+    ),
+    ['chapters missing n 4'],
+  );
+  const extra = chapter(() => {}, { slug: 'extra', n: 10 });
+  assert.ok(
+    validateChapters([...book, extra], GLOSSARY).some(
+      (m) => m.startsWith('extra [okta/aws] ') && m.includes('n 10 is outside 0-9'),
+    ),
+  );
 });
 
 test('rejects duplicate and descending n', () => {
