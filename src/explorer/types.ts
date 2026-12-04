@@ -43,6 +43,8 @@ export interface Token {
   header?: Record<string, unknown>;
   claims: Claim[];
   derivedFrom?: string;
+  /** One line under the badge in the inspector, for example who can read an opaque token. */
+  note?: string;
 }
 
 export interface HttpMessage {

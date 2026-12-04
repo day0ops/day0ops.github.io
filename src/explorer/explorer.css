@@ -1,7 +1,8 @@
 /* ── Explorer palette ─────────────────────────────────────────────
    Site tokens from global.css, plus text colours that keep WCAG AA on
    the site surfaces in both themes, and the palette B issuer colours
-   (--ex-idp, --ex-wl, --ex-gw, --ex-ext). Same theme pattern as global.css. */
+   (--ex-idp, --ex-wl, --ex-gw, --ex-ext) with the ink drawn on them.
+   Same theme pattern as global.css. */
 :root {
   --ex-accent: #38bdf8;
   --ex-accent-ink: #0f172a;
@@ -16,6 +17,10 @@
   --ex-wl: #a78bfa;
   --ex-gw: #e2e8f0;
   --ex-ext: #fbbf24;
+  --ex-idp-ink: #0b1220;
+  --ex-wl-ink: #0b1220;
+  --ex-gw-ink: #0f172a;
+  --ex-ext-ink: #1c1300;
 }
 
 @media (prefers-color-scheme: light) {
@@ -33,6 +38,11 @@
     --ex-wl: #7c3aed;
     --ex-gw: #0f172a;
     --ex-ext: #b45309;
+    --ex-idp-ink: #ffffff;
+    --ex-wl-ink: #ffffff;
+    --ex-gw-ink: #ffffff;
+    --ex-ext-ink: #ffffff;
+    --ex-tag-shade: 22%;
   }
 }
 
@@ -50,6 +60,11 @@
   --ex-wl: #7c3aed;
   --ex-gw: #0f172a;
   --ex-ext: #b45309;
+  --ex-idp-ink: #ffffff;
+  --ex-wl-ink: #ffffff;
+  --ex-gw-ink: #ffffff;
+  --ex-ext-ink: #ffffff;
+  --ex-tag-shade: 22%;
 }
 
 :root[data-theme='dark'] {
@@ -66,11 +81,17 @@
   --ex-wl: #a78bfa;
   --ex-gw: #e2e8f0;
   --ex-ext: #fbbf24;
+  --ex-idp-ink: #0b1220;
+  --ex-wl-ink: #0b1220;
+  --ex-gw-ink: #0f172a;
+  --ex-ext-ink: #1c1300;
 }
 
 /* ── Shell ─────────────────────────────────────────────────────── */
 .explorer {
   --ex-mono: 'Geist Mono', ui-monospace, monospace;
+  /* Raised in presentation mode. Viewport units ignore zoom, so sizes on them divide it out. */
+  --ex-zoom: 1;
   --ex-code-bg: color-mix(in srgb, var(--color-deep) 50%, var(--color-bg));
   /* Clears the sticky TopBar */
   --ex-sticky-top: 64px;
@@ -257,6 +278,11 @@
   margin-top: 20px;
 }
 
+/* A size container, so parts of the chapter lay out by the width they actually get. */
+.explorer .stage {
+  container: stage / inline-size;
+}
+
 .explorer .rail {
   position: sticky;
   top: var(--ex-sticky-top);
@@ -378,6 +404,51 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Status chips are outlined, never filled, so an amber chip never reads as an ext badge.
+   An 80% outline keeps 3:1 against the page and the cards in both themes. */
+.explorer .chip {
+  --chip: var(--color-text-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--chip) 80%, transparent);
+  border-radius: 999px;
+  color: var(--chip);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.explorer .chip:is([data-kind='supported'], [data-decision='allow']) {
+  --chip: var(--ex-ok);
+}
+
+.explorer .chip[data-kind='preview'] {
+  --chip: var(--ex-accent);
+}
+
+.explorer .chip:is([data-kind='experimental'], [data-kind='confirm']) {
+  --chip: var(--ex-warn);
+}
+
+/* Dashed: support is not confirmed either way. Full strength, as the gaps lighten the line. */
+.explorer .chip[data-kind='confirm'] {
+  border-style: dashed;
+  border-color: var(--chip);
+}
+
+.explorer .chip:is([data-kind='unavailable'], [data-decision='deny']) {
+  --chip: var(--ex-bad);
+}
+
+.explorer .chip .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
 }
 
 .explorer .when {
@@ -724,11 +795,18 @@
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   gap: 16px;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 .explorer .narration {
   padding: 16px 18px;
+}
+
+.explorer .step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
 }
 
 .explorer .step-count {
@@ -813,12 +891,14 @@
 }
 
 .explorer .tabs-tag {
+  min-width: 0;
   margin-left: auto;
   align-self: center;
   padding-left: 12px;
   font-size: 11px;
+  line-height: 1.35;
   color: var(--ex-muted);
-  white-space: nowrap;
+  text-align: right;
 }
 
 .explorer pre.wire {
@@ -863,6 +943,773 @@
   border-radius: 10px;
   color: var(--ex-muted);
   font-size: 13px;
+}
+
+/* ── Tokens in play ────────────────────────────────────────────── */
+.explorer .tok {
+  --c: var(--ex-line);
+  --ink: var(--color-bg);
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--c);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.explorer .tok[data-issuer='idp'] {
+  --c: var(--ex-idp);
+  --ink: var(--ex-idp-ink);
+}
+
+.explorer .tok[data-issuer='wl'] {
+  --c: var(--ex-wl);
+  --ink: var(--ex-wl-ink);
+}
+
+.explorer .tok[data-issuer='gw'] {
+  --c: var(--ex-gw);
+  --ink: var(--ex-gw-ink);
+}
+
+.explorer .tok[data-issuer='ext'] {
+  --c: var(--ex-ext);
+  --ink: var(--ex-ext-ink);
+}
+
+.explorer .tok .iss {
+  padding: 0 7px;
+  background: var(--c);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.explorer .tok :is(.typ, .act) {
+  padding: 0 8px 0 7px;
+  color: var(--color-text-hi);
+  font-family: var(--ex-mono);
+}
+
+.explorer .tok .act {
+  padding-right: 7px;
+  border-left: 1px solid var(--c);
+}
+
+.explorer button.tok {
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.explorer .in-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.explorer .in-play-label {
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+.explorer .in-play ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+
+.explorer .in-play li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.explorer .lineage {
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+.explorer .tokcard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+}
+
+.explorer .tokcard:hover {
+  border-color: var(--color-border);
+}
+
+.explorer .tokcard.is-focus {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+}
+
+.explorer .tokname {
+  color: var(--color-text-hi);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* ── Inspector ─────────────────────────────────────────────────── */
+.explorer .inspector {
+  container: inspector / inline-size;
+  padding: 14px 16px;
+}
+
+/* Only a JWT fills the card; shorter views keep their own height beside the narration. */
+.explorer .inspector:not([data-kind='jwt']) {
+  align-self: start;
+}
+
+.explorer .insp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.explorer .insp-head h3 {
+  font-size: 15px;
+}
+
+.explorer .insp-view button {
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.explorer .derived {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+.explorer .insp-note {
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.explorer .part {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .insp-body > .part:first-child {
+  margin-top: 0;
+}
+
+.explorer table.claims {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ex-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.explorer .claims :is(th, td) {
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.explorer .claims tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* Accent marks what can be selected (claims) or what the expression refers to (bindings);
+   header parameters stay plain. Names wrap only at spaces: a word longer than 92px, such as
+   kubernetes.io, widens the column instead of breaking. --key-ch, the longest word of a token's
+   names, keeps its tables on one column width. */
+.explorer .claims th {
+  /* 12px: the cell's horizontal padding. */
+  width: max(92px, calc(var(--key-ch, 0) * 1ch + 12px));
+  color: var(--color-text-body);
+  word-break: keep-all;
+}
+
+.explorer :is(.claims .is-claim, .bindings) th {
+  color: var(--ex-accent);
+}
+
+.explorer .bindings th {
+  width: 1%;
+  padding-right: 14px;
+  white-space: nowrap;
+}
+
+.explorer .claims .v {
+  color: var(--color-text-hi);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* One line of pretty-printed JSON: wrapped text hangs 2ch inside the line's own indent. */
+.explorer .claims .v .ln {
+  display: block;
+  padding-left: calc(var(--indent) + 2ch);
+  text-indent: -2ch;
+}
+
+/* A hyphenated name wraps as a whole; only a name wider than its box breaks inside. */
+.explorer .unbroken {
+  display: inline-block;
+  max-width: 100%;
+  text-indent: 0;
+}
+
+.explorer .claims .d {
+  width: 74px;
+  text-align: right;
+}
+
+.explorer .claims tr.is-claim {
+  cursor: pointer;
+}
+
+.explorer .claims tr.is-claim:is(:hover, .is-sel) > * {
+  background: var(--color-bg);
+}
+
+.explorer .claims tr.is-sel > th {
+  box-shadow: inset 2px 0 0 var(--ex-accent);
+}
+
+/* A narrow card puts each value under its name, so values get the card's full width. */
+@container inspector (max-width: 400px) {
+  .explorer .claims tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .explorer .claims :is(th, td) {
+    width: auto;
+  }
+
+  .explorer .claims :is(th, .d) {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .explorer .claims .v {
+    grid-column: 1 / -1;
+    padding-top: 2px;
+  }
+
+  .explorer .claims .d {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .explorer .claims tr.is-sel > .v {
+    box-shadow: inset 2px 0 0 var(--ex-accent);
+  }
+}
+
+/* Binding names are long attribute paths, so bindings stack in a wider card than claims do. */
+@container inspector (max-width: 600px) {
+  .explorer .bindings tr {
+    display: grid;
+  }
+
+  .explorer .bindings th {
+    width: auto;
+    padding-bottom: 0;
+    border-bottom: 0;
+    white-space: normal;
+  }
+
+  .explorer .bindings td {
+    padding-top: 2px;
+  }
+}
+
+.explorer .claim-key {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  word-break: keep-all;
+  cursor: pointer;
+}
+
+.explorer .diff {
+  --c: var(--ex-ok);
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  /* On light tints the AA greens and ambers fall below 4.5:1, so light shades them darker. */
+  color: color-mix(in srgb, var(--c), var(--color-text-hi) var(--ex-tag-shade, 0%));
+  font-family: 'Geist', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.explorer .diff[data-diff='changed'] {
+  --c: var(--ex-warn);
+}
+
+.explorer .diff[data-diff='narrowed'] {
+  --c: var(--ex-accent);
+}
+
+.explorer .define,
+.explorer .reason {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+}
+
+.explorer .define {
+  min-height: 42px;
+}
+
+.explorer .define b,
+.explorer .mono {
+  color: var(--color-text-hi);
+  font-family: var(--ex-mono);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.explorer .define-was {
+  display: block;
+  margin-top: 4px;
+}
+
+.explorer .reason {
+  color: var(--color-text-hi);
+}
+
+.explorer :is(pre.raw, pre.cel) {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--ex-code-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.explorer pre.raw {
+  margin-top: 4px;
+  color: var(--color-text-body);
+  word-break: break-all;
+}
+
+.explorer .raw-h,
+.explorer .cel .var {
+  color: var(--ex-accent);
+}
+
+.explorer .raw-p,
+.explorer pre.cel {
+  color: var(--color-text-hi);
+}
+
+.explorer .raw-s {
+  color: var(--ex-muted);
+}
+
+.explorer pre.cel {
+  overflow-wrap: anywhere;
+}
+
+.explorer .caption {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ex-muted);
+}
+
+/* ── Callouts ──────────────────────────────────────────────────── */
+.explorer .callouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.explorer .callout {
+  --c: var(--ex-line);
+  padding: 8px 12px 9px;
+  border-left: 2px solid var(--c);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--c) 6%, transparent);
+  font-size: 14px;
+  /* Long URLs and identifiers wrap inside the card instead of running into the next one. */
+  overflow-wrap: anywhere;
+}
+
+.explorer .callout[data-kind='today'] {
+  --c: var(--ex-warn);
+}
+
+.explorer .callout[data-kind='prereq'] {
+  --c: var(--ex-accent);
+}
+
+.explorer .callout-label {
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--c);
+}
+
+.explorer .callout[data-kind='note'] .callout-label {
+  color: var(--color-text-body);
+}
+
+/* ── Config drawer ─────────────────────────────────────────────── */
+.explorer .drawer {
+  margin-top: 16px;
+}
+
+.explorer .drawer-head {
+  font-size: 14px;
+  line-height: inherit;
+}
+
+.explorer .drawer-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  padding: 12px 16px;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  color: var(--color-text-hi);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer .drawer-toggle:focus-visible {
+  outline-offset: -3px;
+}
+
+.explorer .drawer-toggle .chev {
+  color: var(--ex-muted);
+  transition: transform 0.2s;
+}
+
+.explorer .drawer-toggle[aria-expanded='true'] .chev {
+  transform: rotate(90deg);
+}
+
+.explorer .drawer-meta {
+  color: var(--ex-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.explorer .drawer-chips {
+  margin-left: auto;
+}
+
+.explorer .drawer-body {
+  padding: 0 16px 14px;
+}
+
+.explorer pre.yaml {
+  margin: 0;
+  padding: 12px 0;
+  background: var(--ex-code-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: var(--color-text-hi);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* Lines stretch to the longest one, so a highlight spans the whole scroll width. */
+.explorer pre.yaml code {
+  display: inline-block;
+  min-width: 100%;
+  font: inherit;
+}
+
+.explorer .yaml .l {
+  display: block;
+  padding-right: 14px;
+}
+
+.explorer .yaml .l::before {
+  content: attr(data-n);
+  display: inline-block;
+  width: 4ch;
+  margin-right: 14px;
+  padding-right: 2px;
+  color: var(--ex-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.explorer .yaml .l.is-hl {
+  background: var(--ex-glow);
+  box-shadow: inset 2px 0 0 var(--ex-accent);
+}
+
+.explorer .yaml .l.is-hl::before {
+  color: var(--color-text-body);
+}
+
+.explorer .yaml .key {
+  color: var(--ex-accent);
+}
+
+.explorer .yaml .comment {
+  color: var(--ex-muted);
+}
+
+/* ── Sources and stamp ─────────────────────────────────────────── */
+/* The sources heading shares a row with the stamp; the list runs full width below. */
+.explorer .chapter-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+}
+
+.explorer .sources {
+  display: contents;
+}
+
+.explorer .sources ul {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.explorer .stamp {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.explorer .foot-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ex-muted);
+}
+
+.explorer .sources ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  gap: 4px 24px;
+  list-style: none;
+}
+
+.explorer .sources a {
+  color: var(--ex-accent);
+}
+
+.explorer .sources a:hover {
+  color: var(--ex-accent);
+  text-decoration: underline;
+}
+
+.explorer .sources .ext {
+  width: 11px;
+  height: 11px;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+
+.explorer .nowrap {
+  white-space: nowrap;
+}
+
+.explorer .stamp {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-body);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.explorer .stamp .icon {
+  color: var(--ex-ok);
+}
+
+/* Too narrow for the stamp beside the heading: it follows the list instead. */
+@container stage (max-width: 440px) {
+  .explorer .chapter-foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .explorer :is(.sources ul, .stamp) {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .explorer .stamp {
+    justify-self: start;
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+/* ── Two columns ───────────────────────────────────────────────── */
+/* A wide stage keeps the step's narration and inspector beside the diagram: the left column holds
+   the chapter head, diagram, controls, tokens in play and callouts, and the right one stays in
+   view while the page scrolls, scrolling itself when it is taller than the window. The callouts
+   give it room to stay put; the config follows at full width, below the grid it sticks in. */
+@container stage (min-width: 940px) {
+  .explorer #chapter-view {
+    --ex-columns: 2;
+  }
+
+  .explorer .chapter-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+    /* One row per left-column part; the last absorbs the right column's extra height. */
+    grid-template-rows: repeat(7, auto) 1fr;
+    column-gap: 20px;
+  }
+
+  .explorer .chapter-main > * {
+    grid-column: 1;
+  }
+
+  .explorer .chapter-main > .detail {
+    position: sticky;
+    top: calc(var(--ex-sticky-top) + 16px);
+    grid-column: 2;
+    grid-row: 1 / -1;
+    grid-auto-flow: row;
+    align-self: start;
+    max-height: calc(100svh / var(--ex-zoom) - var(--ex-sticky-top) - 32px);
+    margin-top: 0;
+    overflow-y: auto;
+  }
+}
+
+/* ── Shortcuts dialog ──────────────────────────────────────────── */
+.explorer .shortcuts {
+  width: min(420px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  color: var(--color-text-body);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.45);
+}
+
+.explorer .shortcuts::backdrop {
+  background: rgba(2, 6, 23, 0.6);
+}
+
+.explorer .shortcuts-inner {
+  padding: 14px 18px 18px;
+}
+
+.explorer .shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.explorer .shortcuts-head h2 {
+  font-size: 16px;
+}
+
+.explorer .shortcuts-head .btn {
+  padding: 6px;
+}
+
+.explorer .shortcuts dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.explorer .shortcuts dt {
+  white-space: nowrap;
+}
+
+/* ── Presentation mode ─────────────────────────────────────────── */
+:root[data-present] .topbar {
+  display: none;
+}
+
+/* Larger type only where there is room for it; on a phone it would squeeze the layout. */
+@media (min-width: 640px) {
+  :root[data-present] .explorer {
+    --ex-zoom: 1.25;
+    zoom: var(--ex-zoom);
+  }
+}
+
+:root[data-present] .explorer {
+  --ex-sticky-top: 0px;
+}
+
+:root[data-present] .explorer :is(.rail, .eyebrow, .lede) {
+  display: none;
+}
+
+:root[data-present] .explorer .workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.explorer #present-btn[aria-pressed='true'] {
+  border-color: var(--ex-accent);
+  background: var(--ex-glow);
 }
 
 /* ── Overview landing ──────────────────────────────────────────── */

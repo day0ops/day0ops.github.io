@@ -1,5 +1,6 @@
 type Attrs = Record<string, string | number | boolean | undefined>;
-type Child = Node | string | null | undefined | false;
+/** Content accepted by `h`, `svg` and `setChildren`; `null`, `undefined` and `false` are skipped. */
+export type Child = Node | string | null | undefined | false;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

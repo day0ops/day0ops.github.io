@@ -6,11 +6,17 @@ import type { Action, ChapterContent, Stack, Step, Variant, ViewState } from '..
 import { bindControls, updateControls } from './controls.ts';
 import { renderDiagram, revealDiagramStep, setDiagramStep } from './diagram.ts';
 import { byId, h, isPlainClick, setChildren } from './dom.ts';
-import { renderNarration } from './narration.ts';
+import { isDrawerOpen, renderDrawer, setDrawerOpen, setDrawerStep } from './drawer.ts';
+import type { DrawerYaml } from './drawer.ts';
+import { renderInspector, renderTokensInPlay, setTokensFocus } from './inspector.ts';
+import type { InspectTarget } from './inspector.ts';
+import { renderCallouts, renderChips, renderNarration, renderSources } from './narration.ts';
 import { bindPickers, renderVariantSwitch, setPickers, setVariantSwitch } from './pickers.ts';
 import { renderRail, setRailActive } from './rail.ts';
 
 const STEP_MS = 2400;
+// Space kept between a revealed step and the window's edges, in window px.
+const REVEAL_MARGIN = 16;
 const OVERVIEW = 'overview';
 const SLUGS = CHAPTERS.map((c) => c.slug);
 const ORDER = [OVERVIEW, ...SLUGS];
@@ -23,6 +29,8 @@ let playing = false;
 let speed = 1;
 let timer: number | undefined;
 let renders = 0;
+// A token picked from the tokens in play; null follows the step's own `inspect`.
+let picked: string | null = null;
 
 // What is on screen, so a render only rebuilds the parts whose data changed and focus inside
 // unchanged parts survives.
@@ -30,6 +38,7 @@ const shown: {
   contents?: Map<string, ChapterContent>;
   content?: ChapterContent;
   variant?: Variant;
+  yaml?: DrawerYaml;
   step?: Step;
 } = {};
 
@@ -195,8 +204,95 @@ function moveChapter(delta: number): void {
   goToChapter(ORDER[Math.min(Math.max(index, 0), ORDER.length - 1)]!);
 }
 
-/** The config drawer is not built yet; `See config` calls this placeholder. */
-function openConfig(): void {}
+function toggleDrawer(): void {
+  const drawer = byId('yaml-drawer');
+  setDrawerOpen(drawer, !isDrawerOpen(drawer), { reveal: true });
+}
+
+/** `See config`: opens the drawer on the step's lines and moves focus there. */
+function openConfig(): void {
+  setDrawerOpen(byId('yaml-drawer'), true, { reveal: true, focus: true });
+}
+
+function isPresenting(): boolean {
+  return document.documentElement.dataset.present === 'true';
+}
+
+function setPresenting(on: boolean): void {
+  if (on) document.documentElement.dataset.present = 'true';
+  else delete document.documentElement.dataset.present;
+  byId('present-btn').setAttribute('aria-pressed', String(on));
+}
+
+function openHelp(): void {
+  const dialog = byId<HTMLDialogElement>('shortcuts');
+  if (!dialog.open) dialog.showModal();
+}
+
+function bindHelp(): void {
+  const dialog = byId<HTMLDialogElement>('shortcuts');
+  // The dialog has no padding of its own, so a click on the dialog itself is on the backdrop.
+  dialog.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (target === dialog || target?.closest('[data-close]')) dialog.close();
+  });
+}
+
+function inspectTarget(content: ChapterContent, step: Step): InspectTarget | null {
+  const id = picked ?? (step.inspect && 'token' in step.inspect ? step.inspect.token : null);
+  if (id === null) return step.inspect && 'policy' in step.inspect ? step.inspect : null;
+  const token = content.tokens.find((t) => t.id === id);
+  return token ? { token } : null;
+}
+
+function inspectedToken(target: InspectTarget | null) {
+  return target && 'token' in target ? target.token : null;
+}
+
+function renderInspection(content: ChapterContent, step: Step): void {
+  const target = inspectTarget(content, step);
+  renderInspector(byId('inspector'), target, content.tokens);
+  setTokensFocus(byId('tokens-in-play'), inspectedToken(target)?.id ?? null);
+}
+
+/**
+ * A badge press inspects its token. Pressing the picked badge again goes back to what the step
+ * inspects, so the step's own token is never held as a pick.
+ */
+function pickToken(id: string): void {
+  const content = contents.get(view.chapter);
+  const step = currentVariant()?.steps[view.step];
+  if (!content || !step) return;
+  const before = inspectedToken(inspectTarget(content, step));
+  const own = step.inspect && 'token' in step.inspect ? step.inspect.token : null;
+  picked = picked === id || id === own ? null : id;
+  // Re-rendering the same token would only clear its selected claim.
+  if (inspectedToken(inspectTarget(content, step)) !== before) renderInspection(content, step);
+  revealInspector();
+}
+
+const twoColumns = () =>
+  getComputedStyle(byId('chapter-view')).getPropertyValue('--ex-columns').trim() === '2';
+
+const detailColumn = () => byId('narration').parentElement!;
+
+/** In two columns, scrolls the right column to the inspector unless its top is already in view. */
+function revealInspector(): void {
+  const inspector = byId('inspector');
+  if (!twoColumns() || inspector.hidden) return;
+  const column = detailColumn();
+  const box = column.getBoundingClientRect();
+  const top = inspector.getBoundingClientRect().top;
+  // In view when its top edge and heading show.
+  const bottom = Math.min(box.bottom, innerHeight) - 3 * REVEAL_MARGIN;
+  if (top >= box.top && top <= bottom) return;
+  // The sticky column is the inspector's offsetParent. Unlike a rect, offsetTop is in the
+  // column's scroll pixels, which presentation zoom does not scale.
+  column.scrollTo({
+    top: inspector.offsetTop - REVEAL_MARGIN,
+    behavior: reducedMotion() ? 'instant' : 'smooth',
+  });
+}
 
 /** Renders the landing shown before the first chapter. */
 function renderOverview(el: HTMLElement): void {
@@ -228,6 +324,29 @@ function renderOverview(el: HTMLElement): void {
   );
 }
 
+/**
+ * In two columns, scrolls the page so the active row and the controls sit below the sticky
+ * TopBar, and starts the step's narration and inspector at their top. The right column stays
+ * in view on its own. Stepping from the config drawer leaves the page where it is, so the
+ * drawer stays in view.
+ * @param smooth animate the page scroll.
+ */
+function revealStep(smooth: boolean): void {
+  if (!twoColumns()) return;
+  detailColumn().scrollTop = 0;
+  if (document.activeElement?.closest('#yaml-drawer')) return;
+  const row = byId('diagram').querySelector('g.row.is-active');
+  if (!row) return;
+  // Presentation zoom would scale the sticky top, but presentation mode sets it to 0.
+  const sticky = getComputedStyle(byId('chapter-view')).getPropertyValue('--ex-sticky-top');
+  const top = parseFloat(sticky) + REVEAL_MARGIN;
+  const bottom = innerHeight - REVEAL_MARGIN;
+  const rowTop = row.getBoundingClientRect().top;
+  let dy = Math.max(0, byId('controls').getBoundingClientRect().bottom - bottom);
+  if (rowTop - dy < top) dy = rowTop - top;
+  if (dy !== 0) window.scrollBy({ top: dy, behavior: smooth ? 'smooth' : 'instant' });
+}
+
 function renderChapter(content: ChapterContent, variant: Variant): void {
   const def = CHAPTERS.find((c) => c.slug === view.chapter)!;
   const step = variant.steps[view.step]!;
@@ -238,6 +357,11 @@ function renderChapter(content: ChapterContent, variant: Variant): void {
   const banner = byId('banner');
   banner.hidden = !content.banner;
   byId('banner-text').textContent = content.banner ?? '';
+  if (shown.content !== content) {
+    renderChips(byId('chapter-chips'), content.status);
+    renderCallouts(byId('callouts'), content.callouts);
+    renderSources(byId('sources'), content.sources);
+  }
 
   const variantSwitch = byId('variant-switch');
   if (shown.content !== content) renderVariantSwitch(variantSwitch, content.variants, goToVariant);
@@ -255,6 +379,11 @@ function renderChapter(content: ChapterContent, variant: Variant): void {
   }
   setDiagramStep(diagram, view.step);
 
+  const drawer = byId('yaml-drawer');
+  const yaml = variant.yaml ?? content.yaml;
+  if (shown.yaml !== yaml) renderDrawer(drawer, yaml, toggleDrawer);
+  if (shown.yaml !== yaml || shown.step !== step) setDrawerStep(drawer, step.yamlLines, view.step);
+
   if (shown.step !== step) {
     renderNarration(byId('narration'), {
       step,
@@ -263,16 +392,26 @@ function renderChapter(content: ChapterContent, variant: Variant): void {
       lanes: content.lanes,
       onSeeConfig: openConfig,
     });
+    picked = null;
+    renderTokensInPlay(
+      byId('tokens-in-play'),
+      step.inPlay.flatMap((id) => content.tokens.filter((t) => t.id === id)),
+      pickToken,
+    );
+    renderInspection(content, step);
     byId('step-status').textContent =
       `Step ${view.step + 1} of ${variant.steps.length}: ${step.title}. ${step.narration}`;
   }
   if (shown.variant !== variant || shown.step !== step) {
     // A new diagram jumps to its step; within one, the view follows the step.
-    revealDiagramStep(diagram, shown.variant === variant && !reducedMotion());
+    const within = shown.variant === variant;
+    revealDiagramStep(diagram, within && !reducedMotion());
+    if (within) revealStep(!reducedMotion());
   }
 
   shown.content = content;
   shown.variant = variant;
+  shown.yaml = yaml;
   shown.step = step;
 }
 
@@ -304,6 +443,7 @@ function render(): void {
   const isChapter = content !== undefined && variant !== undefined;
   byId('overview').hidden = isChapter;
   byId('chapter-view').hidden = !isChapter;
+  byId('sources').hidden = !isChapter;
   if (isChapter) renderChapter(content, variant);
   else renderOverview(byId('overview'));
   syncControls();
@@ -351,8 +491,19 @@ function perform(action: Action, target: Element | null): boolean {
     case 'prev-chapter':
       moveChapter(-1);
       return true;
-    default:
-      return false;
+    case 'toggle-drawer':
+      if (inChapter) toggleDrawer();
+      return inChapter;
+    case 'toggle-present':
+      setPresenting(!isPresenting());
+      return true;
+    case 'exit':
+      if (!isPresenting()) return false;
+      setPresenting(false);
+      return true;
+    case 'help':
+      openHelp();
+      return true;
   }
 }
 
@@ -365,6 +516,8 @@ function keyTarget(target: Element | null): KeyTarget {
 }
 
 function onKey(e: KeyboardEvent): void {
+  // The open dialog owns the keyboard; it closes itself on Escape.
+  if (byId<HTMLDialogElement>('shortcuts').open) return;
   const target = e.target instanceof Element ? e.target : null;
   const action = keyToAction(
     e.key,
@@ -390,6 +543,8 @@ export function start(): void {
     next: nextStep,
     setSpeed,
   });
+  byId('present-btn').addEventListener('click', () => setPresenting(!isPresenting()));
+  bindHelp();
   document.addEventListener('keydown', onKey);
   window.addEventListener('popstate', onNavigate);
   window.addEventListener('hashchange', onNavigate);

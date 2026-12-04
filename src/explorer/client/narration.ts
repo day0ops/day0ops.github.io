@@ -1,5 +1,6 @@
-import type { HttpMessage, Lane, Step } from '../types.ts';
-import { h, setChildren } from './dom.ts';
+import type { Callout, HttpMessage, Lane, Source, StatusChip, Step } from '../types.ts';
+import { h, setChildren, svg } from './dom.ts';
+import type { Child } from './dom.ts';
 
 type Part = 'request' | 'response';
 type Inline = Node | string;
@@ -15,6 +16,11 @@ export interface NarrationInput {
 }
 
 const PART_NAME: Record<Part, string> = { request: 'Request', response: 'Response' };
+const CALLOUT_LABEL: Record<Callout['kind'], string> = {
+  today: 'Not today',
+  prereq: 'Prerequisite',
+  note: 'Note',
+};
 
 const span = (cls: string, text: string) => h('span', { class: cls }, text);
 
@@ -92,8 +98,8 @@ function httpPanel(step: Step, lanes: Lane[]): HTMLElement | null {
 }
 
 /**
- * Renders the narration card for one step: counter, title, narration, what the gateway does,
- * and the HTTP exchange with Request and Response tabs.
+ * Renders the narration card for one step: counter and status chips, title, narration, what the
+ * gateway does, and the HTTP exchange with Request and Response tabs.
  * @param el the `#narration` container; its content is replaced.
  * @param input the step, its position, the chapter lanes and the `See config` handler.
  */
@@ -108,7 +114,12 @@ export function renderNarration(el: HTMLElement, input: NarrationInput): void {
 
   setChildren(
     el,
-    h('p', { class: 'step-count' }, `Step ${index + 1} of ${count}`),
+    h(
+      'div',
+      { class: 'step-meta' },
+      h('p', { class: 'step-count' }, `Step ${index + 1} of ${count}`),
+      ...statusChips(step.chips ?? []),
+    ),
     h('h3', { class: 'step-title' }, step.title),
     h('p', { class: 'step-text' }, step.narration),
     step.gatewayDoes
@@ -122,5 +133,78 @@ export function renderNarration(el: HTMLElement, input: NarrationInput): void {
     httpPanel(step, lanes) ??
       (step.kind === 'internal' &&
         h('p', { class: 'no-wire' }, `No network traffic here: ${lane} handles this step itself.`)),
+  );
+}
+
+/** Outlined status chips, coloured by kind. */
+function statusChips(chips: StatusChip[]): HTMLElement[] {
+  return chips.map((chip) => h('span', { class: 'chip', 'data-kind': chip.kind }, chip.label));
+}
+
+/**
+ * Renders a chapter's status chips.
+ * @param el the `#chapter-chips` container; its content is replaced.
+ * @param chips the chips, in order.
+ */
+export function renderChips(el: HTMLElement, chips: StatusChip[]): void {
+  setChildren(el, ...statusChips(chips));
+}
+
+/**
+ * Renders the chapter's callouts below the narration, each labelled by kind.
+ * @param el the `#callouts` container; hidden when there are none.
+ * @param callouts the callouts, in order.
+ */
+export function renderCallouts(el: HTMLElement, callouts: Callout[]): void {
+  el.hidden = callouts.length === 0;
+  setChildren(
+    el,
+    ...callouts.map((callout) =>
+      h(
+        'div',
+        { class: 'callout', 'data-kind': callout.kind },
+        h('p', { class: 'callout-label' }, CALLOUT_LABEL[callout.kind]),
+        h('p', {}, callout.text),
+      ),
+    ),
+  );
+}
+
+/** Link text with an external-link icon that never wraps onto a line of its own. */
+function linkText(label: string): Child[] {
+  const cut = label.lastIndexOf(' ') + 1;
+  const icon = svg(
+    'svg',
+    { class: 'icon ext', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+    svg('path', { d: 'M6 3.5h6.5V10M12.5 3.5 4 12' }),
+  );
+  return [label.slice(0, cut), h('span', { class: 'nowrap' }, label.slice(cut), icon)];
+}
+
+/**
+ * Renders the chapter's public sources as links that open in a new tab.
+ * @param el the `#sources` container; its content is replaced.
+ * @param sources the sources, in order.
+ */
+export function renderSources(el: HTMLElement, sources: Source[]): void {
+  setChildren(
+    el,
+    h('h3', { class: 'foot-label' }, 'Sources'),
+    h(
+      'ul',
+      {},
+      ...sources.map((source) =>
+        h(
+          'li',
+          {},
+          h(
+            'a',
+            { href: source.url, target: '_blank', rel: 'noopener noreferrer' },
+            ...linkText(source.label),
+            h('span', { class: 'sr-only' }, ' (opens in a new tab)'),
+          ),
+        ),
+      ),
+    ),
   );
 }
