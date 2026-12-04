@@ -42,6 +42,15 @@ export const GLOSSARY: Record<string, string> = {
     "The start of the certificate's validity period. Before this moment the certificate must be refused.",
   not_after:
     "The end of the certificate's validity period. SPIRE renews the SVID before then, so lifetimes can be short.",
+  AccessKeyId:
+    'The public half of a set of AWS credentials. A SigV4 signature names it and CloudTrail records it, while the secret access key that signs stays with the gateway.',
+  AssumedRoleUser:
+    'The ARN of an assumed-role session: the role and the RoleSessionName. CloudTrail records it as the caller of the requests signed with the session credentials.',
+  Expiration: 'When a set of temporary AWS credentials stops working.',
+  principal:
+    'The Google Cloud principal identifier that the token stands for: a workload identity pool and a subject in it. IAM allow policies grant roles to it.',
+  appid:
+    'The application id in Microsoft Entra ID v1.0 access tokens: the client the token was issued to. It is the v1.0 counterpart of azp.',
   ext_key_usage:
     'Extended key usage: what the key may be used for. An X.509-SVID allows both TLS server and TLS client authentication, so one SVID serves either end of mutual TLS.',
 };

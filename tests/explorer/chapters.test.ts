@@ -11,6 +11,7 @@ import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
 import { storedToken } from '../../src/explorer/chapters/07-stored-token.ts';
 import { connectors } from '../../src/explorer/chapters/08-connectors.ts';
+import { models } from '../../src/explorer/chapters/09-models.ts';
 import {
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
@@ -1577,6 +1578,294 @@ test('connectors keeps to 8 steps and 3 sentences a step, and shows no internal 
       }
     }
     assert.ok(!allText(c).includes('oauth2/token'));
+  }
+});
+
+const GATEWAY_SA = 'system:serviceaccount:agentgateway-system:agentgateway';
+const tokenRequestTo = (c: ChapterContent, id: string) =>
+  variant(c, id).steps.find((s) => s.to === 'token-service')?.http?.request;
+const form = (message: HttpMessage | undefined) =>
+  new URLSearchParams((message?.body ?? '').replaceAll('\n', ''));
+
+test('models names the keyless mechanism of each cloud and the variants of every stack', () => {
+  for (const stack of ALL_STACKS) {
+    const c = models.build(stack);
+    const text = allText(c);
+    if (stack.cloud === 'aws') {
+      assert.ok(text.includes('AssumeRoleWithWebIdentity'));
+      assert.ok(text.includes('SigV4'));
+    }
+    if (stack.cloud === 'gcp') assert.ok(text.includes('sts.googleapis.com'));
+    if (stack.cloud === 'azure') {
+      assert.ok(text.includes('client_assertion'));
+      // Every Azure stack sends a service account token as an RFC 7523 client assertion.
+      const urls = c.sources.map((s) => s.url);
+      assert.ok(urls.includes('https://www.rfc-editor.org/rfc/rfc7523'), stack.idp);
+      assert.ok(
+        urls.includes(
+          'https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/',
+        ),
+        stack.idp,
+      );
+    }
+    assert.equal(c.flow, `Keyless · ${CLOUDS[stack.cloud].mechanism}`);
+    assert.deepEqual(
+      c.variants.map((v) => v.id),
+      ['main', 'per-user'],
+    );
+    assert.ok(
+      c.callouts.some((n) => n.kind === 'today' && n.text.includes('SVID-based federation')),
+    );
+  }
+});
+
+test('models marks per-user calls by what the cloud and the IdP allow', () => {
+  const chip = (stack: (typeof ALL_STACKS)[number]) =>
+    variant(models.build(stack), 'per-user').steps[0]?.chips?.[0];
+  const perUser = (stack: (typeof ALL_STACKS)[number]) => chip(stack)?.kind;
+  assert.deepEqual(chip({ idp: 'okta', cloud: 'azure' }), {
+    kind: 'unavailable',
+    label: 'Per-user token · not available',
+  });
+  assert.deepEqual(chip({ idp: 'entra', cloud: 'azure' }), {
+    kind: 'supported',
+    label: 'Per-user token · supported with Entra ID',
+  });
+  for (const stack of ALL_STACKS) {
+    const c = models.build(stack);
+    const where = `${stack.idp}/${stack.cloud}`;
+    assert.deepEqual(c.status[1], chip(stack), where);
+    if (stack.cloud === 'gcp') {
+      assert.deepEqual(
+        chip(stack),
+        { kind: 'confirm', label: 'Per-user token · confirm with Google' },
+        where,
+      );
+    }
+    if (stack.cloud === 'aws') {
+      assert.deepEqual(
+        chip(stack),
+        { kind: 'supported', label: 'Per-user attribution · supported' },
+        where,
+      );
+      assert.ok(JSON.stringify(variant(c, 'per-user')).includes('attribution'), where);
+    }
+    const unavailable = perUser(stack) === 'unavailable';
+    assert.equal(unavailable, stack.cloud === 'azure' && stack.idp !== 'entra', where);
+    assert.equal(c.banner !== undefined, unavailable, where);
+  }
+});
+
+test("models shows each cloud's audience on the gateway's projected token", () => {
+  const sa = (cloud: 'aws' | 'gcp' | 'azure') =>
+    models.build({ idp: 'okta', cloud }).tokens.find((t) => t.id === 'gateway-sa');
+  const aud = (cloud: 'aws' | 'azure') => sa(cloud)?.claims.find((cl) => cl.key === 'aud')?.value;
+  assert.deepEqual(aud('aws'), ['sts.amazonaws.com']);
+  assert.deepEqual(aud('azure'), ['api://AzureADTokenExchange']);
+  for (const cloud of ['aws', 'azure'] as const) {
+    assert.equal(sa(cloud)?.claims.find((cl) => cl.key === 'sub')?.value, GATEWAY_SA);
+  }
+  // The GKE metadata server requests the gateway's token itself, with an audience Google does not document.
+  assert.equal(sa('gcp'), undefined);
+});
+
+test('models signs Bedrock calls with SigV4, and per user with a session named after Joe', () => {
+  for (const stack of ALL_STACKS.filter((s) => s.cloud === 'aws')) {
+    const c = models.build(stack);
+    const sub = IDPS[stack.idp].joeSub;
+    // On a miss of Joe's session cache, the AWS SDK signs AssumeRole with fresh IRSA credentials.
+    const sourceKey = String(claim(c, 'source-creds', 'AccessKeyId'));
+    assert.notEqual(sourceKey, claim(c, 'gateway-creds', 'AccessKeyId'));
+    assert.equal(token(c, 'source-creds').derivedFrom, 'gateway-sa');
+    assert.equal(token(c, 'joe-creds').derivedFrom, 'source-creds');
+    for (const v of c.variants) {
+      const call = v.steps.find((s) => s.to === 'model')?.http?.request;
+      const key = claim(c, v.id === 'main' ? 'gateway-creds' : 'joe-creds', 'AccessKeyId');
+      assert.equal(call?.start, 'POST /model/amazon.nova-pro-v1:0/converse HTTP/1.1');
+      assert.equal(header(call, 'Host'), 'bedrock-runtime.us-east-1.amazonaws.com');
+      assert.ok(
+        header(call, 'Authorization')?.startsWith(
+          `AWS4-HMAC-SHA256 Credential=${key}/20261204/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, Signature=`,
+        ),
+        v.id,
+      );
+      assert.ok(header(call, 'X-Amz-Security-Token')?.endsWith(TRUNC));
+    }
+
+    const web = tokenRequestTo(c, 'main');
+    assert.equal(header(web, 'Host'), 'sts.us-east-1.amazonaws.com');
+    assert.equal(header(web, 'Authorization'), undefined);
+    assert.deepEqual(
+      [...form(web).keys()],
+      ['Action', 'Version', 'RoleArn', 'RoleSessionName', 'WebIdentityToken'],
+    );
+    assert.equal(form(web).get('Action'), 'AssumeRoleWithWebIdentity');
+    assert.equal(form(web).get('WebIdentityToken'), onWire(token(c, 'gateway-sa')));
+
+    const assume = tokenRequestTo(c, 'per-user');
+    assert.deepEqual(
+      [...form(assume).keys()],
+      [
+        'Action',
+        'Version',
+        'RoleArn',
+        'RoleSessionName',
+        'Tags.member.1.Key',
+        'Tags.member.1.Value',
+      ],
+    );
+    assert.equal(form(assume).get('Action'), 'AssumeRole');
+    assert.match(sub, /^[\w+=,.@-]{2,64}$/);
+    assert.equal(form(assume).get('RoleSessionName'), sub);
+    assert.equal(form(assume).get('Tags.member.1.Value'), sub);
+    // The AWS SDK signs AssumeRole itself: Content-Length and X-Amz-User-Agent are set before signing.
+    assert.ok(
+      header(assume, 'Authorization')?.startsWith(
+        `AWS4-HMAC-SHA256 Credential=${sourceKey}/20261204/us-east-1/sts/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-date;x-amz-security-token;x-amz-user-agent, Signature=`,
+      ),
+    );
+    assert.equal(
+      header(assume, 'Content-Length'),
+      String(new TextEncoder().encode((assume?.body ?? '').replaceAll('\n', '')).length),
+    );
+    assert.ok(header(assume, 'X-Amz-User-Agent')?.startsWith('aws-sdk-rust/1.7.0 ua/2.1 api/sts/'));
+    assert.deepEqual(variant(c, 'per-user').steps.find((s) => s.to === 'token-service')?.inPlay, [
+      'source-creds',
+      'joe-creds',
+    ]);
+    assert.ok(String(claim(c, 'joe-creds', 'AssumedRoleUser')).endsWith(`/${sub}`));
+    for (const v of c.variants) {
+      const body = v.steps.find((s) => s.to === 'token-service')?.http?.response?.body ?? '';
+      for (const field of ['SecretAccessKey', 'SessionToken']) {
+        assert.match(body, new RegExp(`<${field}>[^<]*${TRUNC}</${field}>`), `${v.id} ${field}`);
+      }
+      assert.match(
+        body,
+        /<\/\w+Result>\n {2}<ResponseMetadata>\n {4}<RequestId>[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}<\/RequestId>\n {2}<\/ResponseMetadata>\n<\/\w+Response>$/,
+        v.id,
+      );
+    }
+    // STS names the IAM OIDC provider by its ARN: the issuer without https://.
+    const webBody = variant(c, 'main').steps.find((s) => s.to === 'token-service')?.http?.response
+      ?.body;
+    const issuerHost = String(claim(c, 'gateway-sa', 'iss')).replace(/^https:\/\//, '');
+    assert.ok(
+      webBody?.includes(
+        `<Provider>arn:aws:iam::111122223333:oidc-provider/${issuerHost}</Provider>`,
+      ),
+    );
+  }
+});
+
+test('models sends token requests in the order the cloud SDKs and presets write them', () => {
+  for (const stack of ALL_STACKS) {
+    const c = models.build(stack);
+    const si = joeSignIn(stack.idp);
+    if (stack.cloud === 'azure') {
+      const wi = tokenRequestTo(c, 'main');
+      assert.equal(wi?.start, `POST /${ENTRA.tenant}/oauth2/v2.0/token HTTP/1.1`);
+      assert.equal(header(wi, 'Host'), 'login.microsoftonline.com');
+      assert.equal(
+        wi?.body,
+        formBody([
+          ['client_assertion', onWire(token(c, 'gateway-sa'))],
+          ['client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'],
+          ['client_id', String(claim(c, 'gateway-entra', 'appid'))],
+          ['grant_type', 'client_credentials'],
+          ['scope', 'https://cognitiveservices.azure.com/.default'],
+        ]),
+      );
+      const obo = tokenRequestTo(c, 'per-user');
+      if (stack.idp === 'entra') {
+        assert.deepEqual(
+          obo,
+          entraOboRequest(si, 'https://cognitiveservices.azure.com/user_impersonation'),
+        );
+      } else {
+        assert.equal(obo, undefined);
+      }
+    }
+    if (stack.cloud === 'gcp') {
+      const metadata = tokenRequestTo(c, 'main');
+      assert.equal(
+        metadata?.start,
+        'GET /computeMetadata/v1/instance/service-accounts/default/token HTTP/1.1',
+      );
+      assert.equal(header(metadata, 'Host'), 'metadata.google.internal');
+      assert.equal(header(metadata, 'Metadata-Flavor'), 'Google');
+      const yaml = variant(c, 'per-user').yaml?.text ?? '';
+      const audience = /audience: (\S+)/.exec(yaml)?.[1] ?? '';
+      assert.match(
+        audience,
+        /^\/\/iam\.googleapis\.com\/projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/,
+      );
+      const sts = tokenRequestTo(c, 'per-user');
+      assert.equal(header(sts, 'Host'), 'sts.googleapis.com');
+      assert.equal(header(sts, 'Authorization'), undefined);
+      assert.equal(
+        sts?.body,
+        formBody([
+          ['grant_type', 'urn:ietf:params:oauth:grant-type:token-exchange'],
+          ['subject_token', onWire(si.accessToken)],
+          ['subject_token_type', 'urn:ietf:params:oauth:token-type:jwt'],
+          ['requested_token_type', 'urn:ietf:params:oauth:token-type:access_token'],
+          ['audience', audience],
+          ['scope', 'https://www.googleapis.com/auth/cloud-platform'],
+        ]),
+      );
+    }
+  }
+});
+
+test('models masks Google access tokens and the Entra ID client secret', () => {
+  for (const stack of ALL_STACKS.filter((s) => s.cloud === 'gcp')) {
+    const http = models.build(stack).variants.flatMap((v) => v.steps.map((s) => s.http));
+    const issued = http.flatMap((h) =>
+      [...(h?.response?.body ?? '').matchAll(/"access_token":"([^"]*)"/g)].map((m) => m[1]),
+    );
+    const sent = http.flatMap((h) => header(h?.request, 'Authorization') ?? []);
+    const google = [...issued, ...sent.map((v) => v.replace(/^Bearer /, ''))].filter((t) =>
+      t?.startsWith('ya29.'),
+    );
+    // The gateway's token and Joe's, each issued once and sent to Vertex AI once.
+    assert.equal(google.length, 4, stack.idp);
+    for (const t of google) assert.ok(t?.endsWith(TRUNC), `${stack.idp} ${t}`);
+  }
+  const c = models.build({ idp: 'entra', cloud: 'azure' });
+  assert.ok(form(tokenRequestTo(c, 'per-user')).get('client_secret')?.endsWith(TRUNC));
+  // The limit is the preset's, not Entra ID's, which also accepts federated credentials.
+  const obo = c.callouts.find((n) => n.text.includes('not keyless'))?.text ?? '';
+  assert.ok(obo.startsWith('The entTokenExchange.entra preset authenticates'), obo);
+  assert.ok(obo.includes('certificateKeyPairRef'), obo);
+  // Entra ID signs v1.0 and v2.0 tokens with the same keys.
+  assert.equal(token(c, 'gateway-entra').header?.kid, joeSignIn('entra').accessToken.header?.kid);
+});
+
+test('models calls Vertex AI and Azure OpenAI at the paths agentgateway builds', () => {
+  const call = (cloud: 'gcp' | 'azure') =>
+    variant(models.build({ idp: 'entra', cloud }), 'main').steps.find((s) => s.to === 'model')?.http
+      ?.request;
+  assert.equal(
+    call('gcp')?.start,
+    'POST /v1/projects/acme-ai-prod/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent HTTP/1.1',
+  );
+  assert.equal(header(call('gcp'), 'Host'), 'us-central1-aiplatform.googleapis.com');
+  assert.equal(call('azure')?.start, 'POST /openai/v1/chat/completions HTTP/1.1');
+  assert.equal(header(call('azure'), 'Host'), 'acme-openai.openai.azure.com');
+});
+
+test('models keeps to 8 steps and 3 sentences a step, with one gatewayDoes sentence where the gateway acts', () => {
+  for (const stack of ALL_STACKS) {
+    const c = models.build(stack);
+    for (const v of c.variants) {
+      assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
+      for (const s of v.steps) {
+        assert.ok(sentences(s.narration).length <= 3, s.narration);
+        assert.equal(s.gatewayDoes !== undefined, s.from === 'gateway' || s.to === 'gateway');
+        const text = (s.gatewayDoes ?? '').replace(/\b(?:e\.g|i\.e|etc)\./g, '');
+        assert.ok(!/[.!?]\s+\S/.test(text), s.gatewayDoes);
+      }
+    }
   }
 });
 

@@ -8,6 +8,7 @@ import { wimse } from './05-wimse.ts';
 import { xaa } from './06-xaa.ts';
 import { storedToken } from './07-stored-token.ts';
 import { connectors } from './08-connectors.ts';
+import { models } from './09-models.ts';
 
 /** All chapters in display order. */
 export const CHAPTERS: ChapterDef[] = [
@@ -20,4 +21,5 @@ export const CHAPTERS: ChapterDef[] = [
   xaa,
   storedToken,
   connectors,
+  models,
 ];

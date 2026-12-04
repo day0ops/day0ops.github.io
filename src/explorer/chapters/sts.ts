@@ -28,7 +28,8 @@ export const MAY_ACT = { sub: [CAST.agentA.k8s, CAST.agentB.k8s] };
 const LIFETIME = 300;
 const JWT_TYPE = 'urn:ietf:params:oauth:token-type:jwt';
 const STS_KID = 'R2vXc9Lm4qT7kN8wB3yHs1dJf6GaZ0eUp5oTi2rWb8y';
-const K8S_KID = 'Vb5nK1qX8mR3tL6wC9yJh2sDf4GaE7uZp0oNi3cWx5k';
+/** The key id of the cluster's service account issuer. */
+export const K8S_KID = 'Vb5nK1qX8mR3tL6wC9yJh2sDf4GaE7uZp0oNi3cWx5k';
 
 export const SRC_RFC8693: Source = {
   label: 'RFC 8693: OAuth 2.0 Token Exchange',

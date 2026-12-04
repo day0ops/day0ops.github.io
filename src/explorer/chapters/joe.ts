@@ -43,6 +43,9 @@ export const FLOW = {
 
 const CLIENT = 'acme-assist';
 
+/** The key id of Entra ID's signing key, which signs v1.0 and v2.0 tokens alike. */
+export const ENTRA_KID = 'Hk7vQ2mXn9LcT4rWb8yZa1sDf3G';
+
 const KINDS = {
   id: { id: 'id-token', name: "Joe's ID token", type: 'id_token' },
   access: { id: 'joe-access', name: "Joe's access token", type: 'access_token' },
@@ -135,7 +138,7 @@ function okta(): JoeSignIn {
 function entra(): JoeSignIn {
   const base = `https://login.microsoftonline.com/${ENTRA.tenant}`;
   const issuer = `${base}/v2.0`;
-  const header = { typ: 'JWT', alg: 'RS256', kid: 'Hk7vQ2mXn9LcT4rWb8yZa1sDf3G' };
+  const header = { typ: 'JWT', alg: 'RS256', kid: ENTRA_KID };
   const toolScope = `api://${ENTRA.gatewayApp}/access_as_user`;
   return {
     issuer,
