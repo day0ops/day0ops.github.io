@@ -7,7 +7,7 @@ export const GLOSSARY: Record<string, string> = {
   iat: 'Issued-at time, in seconds since 1970. It records when the issuer minted the token.',
   jti: 'A unique token identifier. It lets a verifier recognise a replayed token and lets logs point at one exact token.',
   scope:
-    'The permissions the token grants, as a space-separated list. Each hop can keep or shrink this list but never widen it.',
+    'The permissions the token grants, as a space-separated list or an array. Each hop can keep or shrink this list but never widen it.',
   act: 'The actor claim: who is acting on behalf of the subject. Nested act claims record a chain of delegation, with the most recent actor outermost.',
   may_act:
     'States which actor is allowed to act on behalf of the subject. A token exchange checks it before issuing a delegated token.',
@@ -23,8 +23,19 @@ export const GLOSSARY: Record<string, string> = {
     'The resource indicator: the specific service the client asks the token to be valid for.',
   cnf: 'The confirmation claim. It binds the token to a key held by the caller, so a stolen token is useless without that key.',
   wth: 'A thumbprint of the key a workload presented when requesting the token, tying the token to that workload.',
-  scp: 'The scopes a Microsoft Entra ID token carries, as a space-separated list. It is the Entra counterpart of scope.',
+  scp: 'The scopes the token grants, in Microsoft Entra ID and Okta tokens. It is their counterpart of scope.',
   tid: 'The tenant id: which Microsoft Entra ID directory issued the token and signed Joe in.',
   oid: 'The object id: the permanent identifier of the user in the Microsoft Entra ID directory. It is the same in every app, unlike sub.',
   ath: 'A hash of the access token, carried in a proof so the proof is only valid for that one token.',
+  azp: 'The authorized party: the client the token was issued to. When aud names an API, azp names the app that called it.',
+  cid: 'The client id in Okta access tokens: the OAuth client the token was issued to.',
+  uid: "The user id in Okta access tokens: Okta's permanent identifier for the user, which does not change when the username does.",
+  uri_san:
+    'The URI subject alternative name. In an X.509-SVID it holds the SPIFFE ID, and it is the only URI the certificate carries.',
+  not_before:
+    "The start of the certificate's validity period. Before this moment the certificate must be refused.",
+  not_after:
+    "The end of the certificate's validity period. SPIRE renews the SVID before then, so lifetimes can be short.",
+  ext_key_usage:
+    'Extended key usage: what the key may be used for. An X.509-SVID allows both TLS server and TLS client authentication, so one SVID serves either end of mutual TLS.',
 };

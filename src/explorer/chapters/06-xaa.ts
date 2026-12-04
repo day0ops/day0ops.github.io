@@ -14,11 +14,13 @@ import {
   MCP_PROTOCOL_VERSION,
   TRUNC,
   basicAuth,
+  lineRange,
   onWire,
   soloDocs,
   splitUrl,
   wire,
 } from './common.ts';
+import { joeSignIn } from './joe.ts';
 
 const { T0 } = CAST;
 const WIKI_AS = 'https://auth.wiki.example';
@@ -27,6 +29,8 @@ const TENANT_ID = ENTRA.tenant;
 // Agent A's MCP session with the gateway on the wiki route, and the gateway's own with the wiki.
 const SESSION_AGENT = `f3a8c1d7-2e94-4b60-${TRUNC}`;
 const SESSION_UPSTREAM = `5b9e2f7a-c831-4d06-${TRUNC}`;
+// The Okta org authorization server signs with its own keys, not the custom server's.
+const OKTA_ORG_KID = 'Hx3mK8pQ2rV7wN5tLc9J';
 
 const STATUS: Record<Stack['idp'], StatusChip> = {
   okta: { kind: 'supported', label: 'Okta · supported' },
@@ -120,25 +124,14 @@ function buildMain(stack: Stack): ChapterContent {
   const idp = IDPS[stack.idp];
   const { host, path } = splitUrl(idp.tokenEndpoint);
   const joe = idp.joeSub;
+  const signIn = joeSignIn(stack.idp).idToken;
 
   const tokens: Token[] = [
+    // On Okta the exchange goes to the org authorization server, so its ID token is the one shown.
     {
-      id: 'id-token',
-      name: "Joe's ID token",
-      issuer: 'idp',
-      issuerLabel: idp.name,
-      type: 'id_token',
-      format: 'jwt',
-      header: { typ: 'JWT', alg: 'RS256' },
-      claims: [
-        { key: 'iss', value: idp.issuer },
-        { key: 'sub', value: joe },
-        { key: 'aud', value: 'acme-assist' },
-        { key: 'auth_time', value: T0 - 120 },
-        { key: 'amr', value: ['pwd', 'mfa'] },
-        { key: 'iat', value: T0 },
-        { key: 'exp', value: T0 + 3600 },
-      ],
+      ...signIn,
+      ...(stack.idp === 'okta' ? { header: { ...signIn.header, kid: OKTA_ORG_KID } } : {}),
+      claims: signIn.claims.map((c) => (c.key === 'iss' ? { ...c, value: idp.issuer } : c)),
     },
     {
       id: 'id-jag',
@@ -364,7 +357,7 @@ function buildMain(stack: Stack): ChapterContent {
             },
             inspect: { token: 'id-jag' },
             inPlay: ['id-token', 'id-jag'],
-            yamlLines: [9, 15],
+            yamlLines: lineRange(yaml, 'identityProvider:', 'scopes:'),
           },
           {
             from: 'gateway',
@@ -406,7 +399,7 @@ function buildMain(stack: Stack): ChapterContent {
             },
             inspect: { token: 'wiki-token' },
             inPlay: ['id-jag', 'wiki-token'],
-            yamlLines: [16, 19],
+            yamlLines: lineRange(yaml, 'resourceAuthorizationServer:', 'clientAuth:'),
           },
           {
             from: 'gateway',
@@ -465,24 +458,7 @@ function buildEntra(): ChapterContent {
   const entraBackend = 'entra';
 
   const tokens: Token[] = [
-    {
-      id: 'joe-access',
-      name: "Joe's access token",
-      issuer: 'idp',
-      issuerLabel: idp.name,
-      type: 'access_token',
-      format: 'jwt',
-      header: { typ: 'JWT', alg: 'RS256' },
-      claims: [
-        { key: 'iss', value: idp.issuer },
-        { key: 'sub', value: joe },
-        { key: 'aud', value: gatewayAppId },
-        { key: 'scp', value: 'access_as_user' },
-        { key: 'tid', value: TENANT_ID },
-        { key: 'iat', value: T0 },
-        { key: 'exp', value: T0 + 3600 },
-      ],
-    },
+    joeSignIn('entra').accessToken,
     {
       id: 'graph-token',
       name: 'Microsoft Graph access token',
@@ -495,7 +471,7 @@ function buildEntra(): ChapterContent {
       claims: [
         { key: 'iss', value: `https://sts.windows.net/${TENANT_ID}/` },
         { key: 'sub', value: 'Qz7mJoeBloggGraphPairwiseSubject0000000000' },
-        { key: 'oid', value: 'e8a41b6d-3c07-4f95-8d2a-5b1c9e7f0a36' },
+        { key: 'oid', value: ENTRA.joeOid },
         { key: 'aud', value: 'https://graph.microsoft.com' },
         { key: 'scp', value: 'Sites.Read.All' },
         { key: 'tid', value: TENANT_ID },
@@ -623,7 +599,7 @@ function buildEntra(): ChapterContent {
             },
             inspect: { token: 'graph-token' },
             inPlay: ['joe-access', 'graph-token'],
-            yamlLines: [8, 15],
+            yamlLines: lineRange(yaml, 'entTokenExchange:', 'scopes:'),
           },
           {
             from: 'gateway',

@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { signIn } from '../../src/explorer/chapters/00-sign-in.ts';
+import { spiffe } from '../../src/explorer/chapters/01-spiffe.ts';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
-import { basicAuth, onWire } from '../../src/explorer/chapters/common.ts';
+import {
+  MCP_PROTOCOL_VERSION,
+  PRM_PROTOCOL_VERSION,
+  basicAuth,
+  onWire,
+} from '../../src/explorer/chapters/common.ts';
+import { joeSignIn } from '../../src/explorer/chapters/joe.ts';
 import { GLOSSARY } from '../../src/explorer/glossary.ts';
 import {
   CAST_EDGES,
@@ -14,9 +22,30 @@ import {
 import type { ChapterRef } from '../../src/explorer/overview.ts';
 import { ALL_STACKS, CLOUDS, IDPS } from '../../src/explorer/stack.ts';
 import { validateChapters } from '../../src/explorer/validate.ts';
-import type { ChapterContent, Stack } from '../../src/explorer/types.ts';
+import type {
+  ChapterContent,
+  HttpMessage,
+  PolicyCard,
+  Stack,
+  Variant,
+} from '../../src/explorer/types.ts';
 
 const allText = (c: ChapterContent) => JSON.stringify(c);
+
+const variant = (c: ChapterContent, id: string): Variant => {
+  const found = c.variants.find((v) => v.id === id);
+  assert.ok(found, `no variant ${id}`);
+  return found;
+};
+
+const policies = (v: Variant): PolicyCard[] =>
+  v.steps.flatMap((s) => (s.inspect && 'policy' in s.inspect ? [s.inspect.policy] : []));
+
+const claim = (c: ChapterContent, token: string, key: string): unknown =>
+  c.tokens.find((t) => t.id === token)?.claims.find((cl) => cl.key === key)?.value;
+
+const header = (message: HttpMessage | undefined, name: string): string | undefined =>
+  message?.headers?.find(([n]) => n === name)?.[1];
 
 test('all chapters validate for all stacks', () => {
   assert.deepEqual(validateChapters(CHAPTERS, GLOSSARY), []);
@@ -61,11 +90,205 @@ test('sources about one identity provider or cloud show only on the stacks that 
   }
 });
 
+test('every MCP message and resource metadata use the shared protocol versions', () => {
+  assert.equal(PRM_PROTOCOL_VERSION, '2025-06-18');
+  let metadata = 0;
+  for (const def of CHAPTERS) {
+    for (const stack of ALL_STACKS) {
+      const messages = def
+        .build(stack)
+        .variants.flatMap((v) => v.steps)
+        .flatMap((s) => [s.http?.request, s.http?.response]);
+      for (const message of messages) {
+        const version = header(message, 'MCP-Protocol-Version');
+        if (version) assert.equal(version, MCP_PROTOCOL_VERSION, `${def.slug} ${message?.start}`);
+        for (const [, body] of (message?.body ?? '').matchAll(/"protocolVersion":\s*"([^"]*)"/g)) {
+          assert.equal(body, MCP_PROTOCOL_VERSION, `${def.slug} ${message?.start}`);
+        }
+        const prm = (message?.body ?? '').matchAll(/"mcp_protocol_version":\s*"([^"]*)"/g);
+        for (const [, version] of prm) {
+          assert.equal(version, PRM_PROTOCOL_VERSION, `${def.slug} ${message?.start}`);
+          metadata++;
+        }
+      }
+    }
+  }
+  assert.ok(metadata > 0);
+});
+
 test('chapters are ordered by n', () => {
   const ns = CHAPTERS.map((c) => c.n);
   assert.deepEqual(
     ns,
     [...ns].sort((a, b) => a - b),
+  );
+});
+
+test('sign-in without a token gets a 401 that points at the resource metadata', () => {
+  for (const stack of ALL_STACKS) {
+    const headers = variant(signIn.build(stack), 'no-token').steps.flatMap(
+      (s) => s.http?.response?.headers ?? [],
+    );
+    assert.ok(
+      headers.some(
+        ([name, value]) =>
+          name === 'WWW-Authenticate' && value.startsWith('Bearer resource_metadata='),
+      ),
+      `${stack.idp}/${stack.cloud}`,
+    );
+  }
+});
+
+test("sign-in validates the issuer and audience of Joe's access token", () => {
+  for (const stack of ALL_STACKS) {
+    const c = signIn.build(stack);
+    assert.ok(c.yaml.text.includes(`- issuer: ${claim(c, 'joe-access', 'iss')}\n`));
+    assert.ok(c.yaml.text.includes(`audiences: [${claim(c, 'joe-access', 'aud')}]`));
+  }
+});
+
+test('sign-in notes the ext auth server for browser apps', () => {
+  for (const stack of ALL_STACKS) {
+    assert.ok(
+      signIn
+        .build(stack)
+        .callouts.some(
+          (c) => c.kind === 'note' && /ext auth server/.test(c.text) && /browser apps/.test(c.text),
+        ),
+    );
+  }
+});
+
+test('sign-in says MCP clients must send resource, and how each IdP treats it', () => {
+  const treats = {
+    okta: 'multiple audiences',
+    entra: 'name the resource through scope',
+    keycloak: 'resource-indicators',
+    ping: 'resource URI',
+  };
+  for (const stack of ALL_STACKS) {
+    const note = signIn.build(stack).callouts.find((c) => c.text.includes('RFC 8707'))?.text;
+    assert.ok(note, stack.idp);
+    assert.ok(note.includes('requires MCP clients to send'), stack.idp);
+    assert.ok(note.includes(treats[stack.idp]), stack.idp);
+    assert.ok(!note.includes('AADSTS'), stack.idp);
+  }
+});
+
+test('sign-in asks only Okta to confirm which ID token Cross App Access accepts', () => {
+  for (const stack of ALL_STACKS) {
+    const c = signIn.build(stack);
+    const okta = stack.idp === 'okta';
+    const note = c.callouts.find((n) => n.text.includes('Cross App Access'))?.text;
+    if (okta) {
+      assert.ok(note);
+      assert.ok(note.includes(IDPS.okta.issuer));
+      assert.ok(note.includes('confirm with Okta which authorization server'));
+      assert.ok(!note.includes('cannot') && !note.includes('separate authorization request'));
+    } else {
+      assert.equal(note, undefined, stack.idp);
+    }
+    assert.equal(
+      c.sources.some((s) => s.url.includes('developer.okta.com/docs/guides/xaa-request-token-ex/')),
+      okta,
+      stack.idp,
+    );
+  }
+  const idTokenName = (c: ChapterContent) => c.tokens.find((t) => t.id === 'id-token')?.name;
+  const okta = { idp: 'okta', cloud: 'aws' } as const;
+  assert.equal(idTokenName(signIn.build(okta)), "Joe's ID token");
+  assert.equal(idTokenName(xaa.build(okta)), "Joe's ID token");
+});
+
+test('every chapter says what the gateway does in one sentence', () => {
+  for (const stack of ALL_STACKS) {
+    for (const def of CHAPTERS) {
+      const c = def.build(stack);
+      for (const s of c.variants.flatMap((v) => v.steps)) {
+        // A full stop followed by more text starts a second sentence, whatever its case.
+        const text = (s.gatewayDoes ?? '').replace(/\b(?:e\.g|i\.e|etc)\./g, '');
+        assert.ok(!/[.!?]\s+\S/.test(text), s.gatewayDoes);
+      }
+    }
+  }
+});
+
+test('spiffe allows Joe, Agent A and query_metrics', () => {
+  for (const stack of ALL_STACKS) {
+    const c = spiffe.build(stack);
+    const joe = IDPS[stack.idp].joeSub;
+    const expression = `jwt.sub == "${joe}" && source.spiffeId == "spiffe://acme.corp/ns/agents/sa/agent-a" && mcp.tool.name == "query_metrics"`;
+    const [allow] = policies(variant(c, 'main'));
+    assert.equal(allow?.expression, expression);
+    assert.equal(allow?.decision, 'allow');
+    assert.equal(claim(c, 'joe-access', 'sub'), joe);
+    const folded = /- >-\n((?: {12}.+\n)+)/.exec(c.yaml.text)?.[1];
+    assert.equal(
+      folded
+        ?.trim()
+        .split(/\s*\n\s*/)
+        .join(' '),
+      expression,
+    );
+  }
+});
+
+test('spiffe denies Agent B', () => {
+  for (const stack of ALL_STACKS) {
+    const steps = variant(spiffe.build(stack), 'agent-b').steps;
+    const last = steps[steps.length - 1]?.inspect;
+    assert.ok(last && 'policy' in last);
+    assert.equal(last.policy.decision, 'deny');
+    const narration = steps[steps.length - 1]?.narration;
+    assert.ok(narration?.includes('generic unknown resource error'));
+    assert.ok(!narration.includes('probe'));
+  }
+});
+
+test('spiffe opens separate MCP sessions for Agent B and for the upstream call', () => {
+  for (const stack of ALL_STACKS) {
+    const c = spiffe.build(stack);
+    const call = (id: string) =>
+      variant(c, id).steps.find((s) => s.to === 'gateway' && s.http?.request)?.http?.request;
+    const a = call('main');
+    const b = call('agent-b');
+    const upstream = variant(c, 'main').steps.find((s) => s.to === 'obs-mcp')?.http?.request;
+    const sessions = [a, b, upstream].map((m) => header(m, 'Mcp-Session-Id'));
+    assert.equal(new Set(sessions).size, 3, sessions.join(' '));
+    assert.ok(sessions.every(Boolean));
+    assert.equal(header(upstream, 'MCP-Protocol-Version'), header(a, 'MCP-Protocol-Version'));
+    assert.equal(header(upstream, 'Accept'), 'text/event-stream, application/json');
+    assert.equal(header(upstream, 'Mcp-Method'), 'tools/call');
+    assert.equal(header(upstream, 'Mcp-Name'), 'query_metrics');
+    assert.equal(header(upstream, 'Authorization'), undefined);
+  }
+});
+
+test('spiffe states the X.509-SVID limit', () => {
+  assert.ok(
+    spiffe
+      .build({ idp: 'okta', cloud: 'aws' })
+      .callouts.some(
+        (c) =>
+          c.kind === 'today' &&
+          c.text.includes('X.509') &&
+          c.text.includes('does not fetch JWT-SVIDs'),
+      ),
+  );
+});
+
+test('spiffe mentions roles next to the rule you write', () => {
+  const today = spiffe
+    .build({ idp: 'okta', cloud: 'aws' })
+    .callouts.filter((c) => c.kind === 'today')
+    .map((c) => c.text);
+  assert.ok(
+    today.some(
+      (t) =>
+        t.includes('EnterpriseAgentgatewayRoleBinding') &&
+        t.includes('roles.anyOf') &&
+        t.includes('no built-in agent type'),
+    ),
   );
 });
 
@@ -192,6 +415,68 @@ test('xaa marks Keycloak unavailable, says it only accepts ID-JAGs, and cites Ke
         s.url ===
         'https://www.keycloak.org/securing-apps/identity-assertion-jwt-authorization-grant',
     ),
+  );
+});
+
+test("xaa's Entra swap starts from Joe's access token from Sign in", () => {
+  const c = xaa.build({ idp: 'entra', cloud: 'aws' });
+  assert.deepEqual(
+    c.tokens.find((t) => t.id === 'joe-access'),
+    joeSignIn('entra').accessToken,
+  );
+});
+
+test("xaa starts from Joe's ID token from Sign in, issued by the org server on Okta", () => {
+  for (const idp of ['okta', 'ping', 'keycloak'] as const) {
+    const signIn = joeSignIn(idp).idToken;
+    const idToken = xaa.build({ idp, cloud: 'aws' }).tokens.find((t) => t.id === 'id-token');
+    assert.deepEqual(
+      idToken,
+      {
+        ...signIn,
+        header: idp === 'okta' ? idToken?.header : signIn.header,
+        claims: signIn.claims.map((cl) =>
+          cl.key === 'iss' ? { ...cl, value: IDPS[idp].issuer } : cl,
+        ),
+      },
+      idp,
+    );
+  }
+});
+
+test("xaa's Okta ID token carries the org server's key id, not the custom server's", () => {
+  const custom = joeSignIn('okta').idToken.header?.kid;
+  const header = xaa
+    .build({ idp: 'okta', cloud: 'aws' })
+    .tokens.find((t) => t.id === 'id-token')?.header;
+  assert.ok(header?.kid);
+  assert.notEqual(header.kid, custom);
+  assert.deepEqual({ ...header, kid: custom }, joeSignIn('okta').idToken.header);
+});
+
+test('xaa highlights the YAML of each exchange it shows', () => {
+  const highlighted = (c: ChapterContent) =>
+    c.variants[0]!.steps.flatMap((s) => {
+      if (!s.yamlLines) return [];
+      const lines = c.yaml.text.split('\n');
+      return [[lines[s.yamlLines[0] - 1]!.trim(), lines[s.yamlLines[1] - 1]!.trim()]];
+    });
+  assert.deepEqual(
+    highlighted(xaa.build({ idp: 'okta', cloud: 'aws' })).map(([first, last]) => [
+      first,
+      last.split(' ')[0],
+    ]),
+    [
+      ['identityProvider:', 'scopes:'],
+      ['resourceAuthorizationServer:', 'clientAuth:'],
+    ],
+  );
+  assert.deepEqual(
+    highlighted(xaa.build({ idp: 'entra', cloud: 'aws' })).map(([first, last]) => [
+      first,
+      last.split(' ')[0],
+    ]),
+    [['entTokenExchange:', 'scopes:']],
   );
 });
 

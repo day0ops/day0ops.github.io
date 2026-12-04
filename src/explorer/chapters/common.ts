@@ -34,11 +34,29 @@ export const wire = (...lines: string[]): string => lines.join('\n');
 /** The MCP protocol version that the scenario's clients speak. */
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 
+/** The MCP protocol version the gateway hard-codes in its protected resource metadata. */
+export const PRM_PROTOCOL_VERSION = '2025-06-18';
+
 /** Splits `https://host/path` into host and path without percent-encoding placeholders. */
 export function splitUrl(url: string): { host: string; path: string } {
   const m = /^https:\/\/([^/]+)(\/.*)$/.exec(url);
   if (!m) throw new Error(`unexpected url ${url}`);
   return { host: m[1], path: m[2] };
+}
+
+/**
+ * The 1-based line range of a YAML document, for a step's `yamlLines`.
+ * @param yaml the document.
+ * @param first text on the first line of the range.
+ * @param last text on the last line, searched from the first line on; defaults to the first line.
+ * @returns the first and last line numbers.
+ */
+export function lineRange(yaml: string, first: string, last = first): [number, number] {
+  const lines = yaml.split('\n');
+  const start = lines.findIndex((line) => line.includes(first));
+  const end = lines.findIndex((line, i) => i >= start && line.includes(last));
+  if (start < 0 || end < 0) throw new Error(`no YAML line with ${start < 0 ? first : last}`);
+  return [start + 1, end + 1];
 }
 
 /** An HTTP Basic credential for a client, cut after the client id. */
