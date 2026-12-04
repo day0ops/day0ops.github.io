@@ -2146,10 +2146,6 @@
   color: var(--ex-muted);
 }
 
-.explorer .chap.is-pending {
-  color: var(--ex-muted);
-}
-
 /* Below this width the wide map's sub-labels drop under 9px, so the compact map takes over. */
 @container stage (max-width: 819px) {
   .explorer svg.cast-map[data-layout='wide'] {

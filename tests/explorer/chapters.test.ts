@@ -1869,32 +1869,22 @@ test('models keeps to 8 steps and 3 sentences a step, with one gatewayDoes sente
   }
 });
 
-// The ten chapters of the plan, in order. Until all exist, overview links to the rest stay text.
-const PLANNED = [
-  'sign-in',
-  'spiffe',
-  'brokered',
-  'delegation',
-  'multi-hop',
-  'wimse',
-  'xaa',
-  'stored-token',
-  'connectors',
-  'models',
-];
 const overviewSlugs = [
   ...WHICH_FLOW_WHEN.flatMap((row) => row.chapters.map((ref) => ref.slug)),
   ...CAST_NODES.flatMap((node) => (node.chapter ? [node.chapter] : [])),
 ];
 
-test('the overview links every chapter that exists', () => {
+test('the overview links every chapter', () => {
   assert.equal(WHICH_FLOW_WHEN.length, 8);
   for (const { slug } of CHAPTERS) assert.ok(overviewSlugs.includes(slug), `${slug} is not linked`);
 });
 
-test('the overview names only planned chapters', () => {
-  for (const slug of [...overviewSlugs, ...CHAPTERS.map((c) => c.slug)]) {
-    assert.ok(PLANNED.includes(slug), `${slug} is not a planned chapter`);
+test('the overview links only chapters', () => {
+  for (const slug of overviewSlugs) {
+    assert.ok(
+      CHAPTERS.some((c) => c.slug === slug),
+      `${slug} is not a chapter`,
+    );
   }
 });
 
@@ -1912,13 +1902,13 @@ test('the guide sends IdP-trusting APIs to the IdP exchange variant, and Entra a
   }
 });
 
-test('every stack a guide variant shows for has that variant, once its chapter exists', () => {
+test('every stack a guide variant shows for has that variant', () => {
   for (const row of WHICH_FLOW_WHEN) {
     for (const stack of ALL_STACKS) {
       for (const ref of guideRefs(row, stack)) {
+        if (!ref.variant) continue;
         const def = CHAPTERS.find((c) => c.slug === ref.slug);
-        // Like every link to a chapter not written yet, this waits until the chapter exists.
-        if (!ref.variant || !def) continue;
+        assert.ok(def, `${ref.slug} is not a chapter`);
         const found = def.build(stack).variants.some((v) => v.id === ref.variant);
         assert.ok(
           found,

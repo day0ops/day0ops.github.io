@@ -255,9 +255,8 @@ function legend(): HTMLDivElement {
 
 function chapterRef(ref: ChapterRef, chapters: Chapters, onSelect: OnSelect): HTMLElement {
   const chapter = chapters.get(ref.slug);
+  if (!chapter) throw new Error(`the flow guide links unknown chapter ${ref.slug}`);
   const note = ref.note && h('span', { class: 'chap-note' }, `(${ref.note})`);
-  // A chapter that is not written yet stays plain text, so there is no dead link.
-  if (!chapter) return h('span', { class: 'chap is-pending' }, ref.slug, note);
   const variant = chapter.variants.find((v) => v.id === ref.variant);
   const link = h(
     'a',
@@ -311,11 +310,11 @@ function flowGuide(stack: Stack, chapters: Chapters, onSelect: OnSelect): HTMLTa
 
 /**
  * Renders the landing shown before the first chapter: the scenario, a start button, the cast map
- * and the "which flow when" guide. Links to chapters that do not exist yet render as text.
+ * and the "which flow when" guide. Throws if the guide links a chapter missing from `chapters`.
  * @param el the `#overview` container; its content is replaced.
  * @param stack the picked stack, which names the IdP and model in the map and picks the guide's
  *   links.
- * @param chapters the chapters that exist, in display order, with their links.
+ * @param chapters every chapter, in display order, with its links.
  * @param onSelect called with a chapter slug, and a variant id when a guide link names one, on a
  *   plain click of any chapter link.
  */
