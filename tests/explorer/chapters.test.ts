@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
+import { basicAuth, onWire } from '../../src/explorer/chapters/common.ts';
 import { GLOSSARY } from '../../src/explorer/glossary.ts';
 import {
   CAST_EDGES,
@@ -209,6 +210,17 @@ test('xaa leg 1 authenticates as the client the ID token was issued to', () => {
     assert.ok(clientId);
     assert.equal(aud?.value, clientId);
   }
+});
+
+test('xaa sends the start of the tokens it shows, and Basic credentials for its client', () => {
+  for (const idp of ['okta', 'entra'] as const) {
+    const c = xaa.build({ idp, cloud: 'aws' });
+    const shown = new Set(c.tokens.map(onWire));
+    const sent = allText(c).match(/eyJ[\w-]*…/g) ?? [];
+    assert.ok(sent.length > 0, idp);
+    for (const value of sent) assert.ok(shown.has(value), `${idp}: ${value}`);
+  }
+  assert.ok(allText(xaa.build({ idp: 'okta', cloud: 'aws' })).includes(basicAuth('acme-assist')));
 });
 
 // The ten chapters of the plan, in order. Until all exist, overview links to the rest stay text.

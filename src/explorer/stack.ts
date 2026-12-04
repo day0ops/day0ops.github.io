@@ -30,6 +30,13 @@ export const IDPS: Record<
   },
 };
 
+/** The illustrative Microsoft Entra ID tenant and the scenario's app registrations in it. */
+export const ENTRA = {
+  tenant: '0b7d3c1a-6e52-4a98-b1f4-2c9a8d5e7f03',
+  // The gateway's app registration, which Joe's access token is issued to.
+  gatewayApp: '5c1e7a90-2b4d-4f6a-8e13-9d0c7b3a2e41',
+} as const;
+
 export const CLOUDS: Record<CloudId, { name: string; mechanism: string }> = {
   aws: { name: 'AWS Bedrock', mechanism: 'EKS IRSA' },
   gcp: { name: 'Google Vertex AI', mechanism: 'GKE Workload Identity' },

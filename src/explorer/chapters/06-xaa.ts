@@ -1,4 +1,4 @@
-import { CAST, IDPS } from '../stack.ts';
+import { CAST, ENTRA, IDPS } from '../stack.ts';
 import type {
   Callout,
   ChapterContent,
@@ -9,14 +9,21 @@ import type {
   StatusChip,
   Token,
 } from '../types.ts';
+import {
+  GATEWAY_HOST,
+  MCP_PROTOCOL_VERSION,
+  TRUNC,
+  basicAuth,
+  onWire,
+  soloDocs,
+  splitUrl,
+  wire,
+} from './common.ts';
 
 const { T0 } = CAST;
 const WIKI_AS = 'https://auth.wiki.example';
 const WIKI_MCP = 'https://mcp.wiki.example/mcp';
-const GATEWAY_HOST = 'gateway.acme.example';
-const TRUNC = '…';
-const MCP_PROTOCOL_VERSION = '2025-11-25';
-const TENANT_ID = '0b7d3c1a-6e52-4a98-b1f4-2c9a8d5e7f03';
+const TENANT_ID = ENTRA.tenant;
 // Agent A's MCP session with the gateway on the wiki route, and the gateway's own with the wiki.
 const SESSION_AGENT = `f3a8c1d7-2e94-4b60-${TRUNC}`;
 const SESSION_UPSTREAM = `5b9e2f7a-c831-4d06-${TRUNC}`;
@@ -27,27 +34,6 @@ const STATUS: Record<Stack['idp'], StatusChip> = {
   keycloak: { kind: 'unavailable', label: 'Keycloak · ID-JAG not available' },
   entra: { kind: 'unavailable', label: 'Entra ID · ID-JAG not available' },
 };
-
-/**
- * The agentgateway Enterprise docs. docs.solo.io versions only LTS releases, so these links follow
- * latest, which was 2026.12.0 when this explorer was verified. Re-verify every link when latest
- * moves past 2026.12.0.
- */
-const SOLO_DOCS_ROOT = 'https://docs.solo.io/agentgateway/kubernetes/latest';
-
-/**
- * A page of the agentgateway Enterprise docs that this explorer is verified against.
- * @param page the page title.
- * @param path the path under the docs version, such as `documentation/mcp/auth/setup` or
- *   `reference/cel`, without slashes at either end.
- * @returns the source, labelled with the docs site's name.
- */
-function soloDocs(page: string, path: string): Source {
-  return {
-    label: `Solo Enterprise for agentgateway docs: ${page}`,
-    url: `${SOLO_DOCS_ROOT}/${path}/`,
-  };
-}
 
 const SRC_DRAFT: Source = {
   label: 'IETF draft: Identity Assertion JWT Authorization Grant',
@@ -102,15 +88,6 @@ const IDP_SOURCES: Partial<Record<Stack['idp'], Source[]>> = {
   keycloak: [SRC_KEYCLOAK],
 };
 const ENTRA_SOURCES: Source[] = [SRC_MS_OBO, SRC_RFC7523, SRC_DOCS_ENTRA];
-
-/** Splits `https://host/path` into host and path without percent-encoding placeholders. */
-function splitUrl(url: string): { host: string; path: string } {
-  const m = /^https:\/\/([^/]+)(\/.*)$/.exec(url);
-  if (!m) throw new Error(`unexpected url ${url}`);
-  return { host: m[1], path: m[2] };
-}
-
-const wire = (...lines: string[]) => lines.join('\n');
 
 /**
  * A token endpoint form body as agentgateway sends it: one parameter per line in the order given,
@@ -205,6 +182,7 @@ function buildMain(stack: Stack): ChapterContent {
       ],
     },
   ];
+  const [idToken, idJag, wikiToken] = tokens;
 
   const toolCall = wire(
     '{"jsonrpc":"2.0","id":7,"method":"tools/call",',
@@ -314,7 +292,7 @@ function buildMain(stack: Stack): ChapterContent {
                 start: 'POST /mcp/wiki HTTP/1.1',
                 headers: [
                   ['Host', GATEWAY_HOST],
-                  ['Authorization', `Bearer eyJ0eXAiOiJKV1QiLCJhbGci${TRUNC}`],
+                  ['Authorization', `Bearer ${onWire(idToken)}`],
                   ['Content-Type', 'application/json'],
                   ['Accept', 'application/json, text/event-stream'],
                   ['Mcp-Session-Id', SESSION_AGENT],
@@ -359,11 +337,11 @@ function buildMain(stack: Stack): ChapterContent {
                   ['Host', host],
                   ['Content-Type', 'application/x-www-form-urlencoded'],
                   ['Accept', 'application/json'],
-                  ['Authorization', `Basic YWNtZS1hc3Npc3Q6${TRUNC}`],
+                  ['Authorization', basicAuth('acme-assist')],
                 ],
                 body: formBody([
                   ['grant_type', 'urn:ietf:params:oauth:grant-type:token-exchange'],
-                  ['subject_token', `eyJ0eXAiOiJKV1QiLCJhbGci${TRUNC}`],
+                  ['subject_token', onWire(idToken)],
                   ['subject_token_type', 'urn:ietf:params:oauth:token-type:id_token'],
                   ['requested_token_type', 'urn:ietf:params:oauth:token-type:id-jag'],
                   ['audience', WIKI_AS],
@@ -376,7 +354,7 @@ function buildMain(stack: Stack): ChapterContent {
                 headers: [['Content-Type', 'application/json']],
                 body: wire(
                   '{',
-                  `  "access_token": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0${TRUNC}",`,
+                  `  "access_token": "${onWire(idJag)}",`,
                   '  "issued_token_type": "urn:ietf:params:oauth:token-type:id-jag",',
                   '  "token_type": "N_A",',
                   '  "expires_in": 300',
@@ -407,7 +385,7 @@ function buildMain(stack: Stack): ChapterContent {
                 ],
                 body: formBody([
                   ['grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
-                  ['assertion', `eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0${TRUNC}`],
+                  ['assertion', onWire(idJag)],
                   ['scope', 'runbooks.read'],
                   ['client_id', 'agentgateway-at-wiki'],
                   ['client_secret', `Lm5tB9wQ3xKr7VzD${TRUNC}`],
@@ -418,7 +396,7 @@ function buildMain(stack: Stack): ChapterContent {
                 headers: [['Content-Type', 'application/json']],
                 body: wire(
                   '{',
-                  `  "access_token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGci${TRUNC}",`,
+                  `  "access_token": "${onWire(wikiToken)}",`,
                   '  "token_type": "Bearer",',
                   '  "expires_in": 3600,',
                   '  "scope": "runbooks.read"',
@@ -444,7 +422,7 @@ function buildMain(stack: Stack): ChapterContent {
                 start: 'POST /mcp HTTP/1.1',
                 headers: [
                   ['Host', 'mcp.wiki.example'],
-                  ['Authorization', `Bearer eyJ0eXAiOiJhdCtqd3QiLCJhbGci${TRUNC}`],
+                  ['Authorization', `Bearer ${onWire(wikiToken)}`],
                   ['Content-Type', 'application/json'],
                   ['Accept', 'text/event-stream, application/json'],
                   ['Mcp-Session-Id', SESSION_UPSTREAM],
@@ -483,7 +461,7 @@ function buildEntra(): ChapterContent {
   };
   const { host, path } = splitUrl(idp.tokenEndpoint);
   const joe = idp.joeSub;
-  const gatewayAppId = '5c1e7a90-2b4d-4f6a-8e13-9d0c7b3a2e41';
+  const gatewayAppId = ENTRA.gatewayApp;
   const entraBackend = 'entra';
 
   const tokens: Token[] = [
@@ -512,7 +490,7 @@ function buildEntra(): ChapterContent {
       issuerLabel: idp.name,
       type: 'access_token',
       format: 'jwt',
-      header: { typ: 'JWT', alg: 'RS256', nonce: 'illustrative-nonce' },
+      header: { typ: 'JWT', nonce: 'illustrative-nonce', alg: 'RS256' },
       derivedFrom: 'joe-access',
       claims: [
         { key: 'iss', value: `https://sts.windows.net/${TENANT_ID}/` },
@@ -526,6 +504,7 @@ function buildEntra(): ChapterContent {
       ],
     },
   ];
+  const [joeAccess, graphToken] = tokens;
 
   const yaml = wire(
     'apiVersion: enterpriseagentgateway.solo.io/v1alpha1',
@@ -580,7 +559,7 @@ function buildEntra(): ChapterContent {
                   'GET /graph/v1.0/sites/{site-id}/drive/root:/runbooks/checkout.md:/content HTTP/1.1',
                 headers: [
                   ['Host', GATEWAY_HOST],
-                  ['Authorization', `Bearer eyJ0eXAiOiJKV1QiLCJhbGci${TRUNC}`],
+                  ['Authorization', `Bearer ${onWire(joeAccess)}`],
                 ],
               },
             },
@@ -623,7 +602,7 @@ function buildEntra(): ChapterContent {
                 ],
                 body: formBody([
                   ['grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
-                  ['assertion', `eyJ0eXAiOiJKV1QiLCJhbGci${TRUNC}`],
+                  ['assertion', onWire(joeAccess)],
                   ['scope', 'https://graph.microsoft.com/.default'],
                   ['requested_token_use', 'on_behalf_of'],
                   ['client_id', gatewayAppId],
@@ -637,7 +616,7 @@ function buildEntra(): ChapterContent {
                   '{',
                   '  "token_type": "Bearer",',
                   '  "expires_in": 3599,',
-                  `  "access_token": "eyJ0eXAiOiJKV1QiLCJub25jZSI6${TRUNC}"`,
+                  `  "access_token": "${onWire(graphToken)}"`,
                   '}',
                 ),
               },
@@ -661,7 +640,7 @@ function buildEntra(): ChapterContent {
                   'GET /v1.0/sites/{site-id}/drive/root:/runbooks/checkout.md:/content HTTP/1.1',
                 headers: [
                   ['Host', 'graph.microsoft.com'],
-                  ['Authorization', `Bearer eyJ0eXAiOiJKV1QiLCJub25jZSI6${TRUNC}`],
+                  ['Authorization', `Bearer ${onWire(graphToken)}`],
                 ],
               },
               response: {
