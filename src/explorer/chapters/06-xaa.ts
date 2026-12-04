@@ -13,13 +13,20 @@ import {
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
   TRUNC,
-  basicAuth,
   lineRange,
   onWire,
   soloDocs,
   splitUrl,
+  tokenRequest,
   wire,
 } from './common.ts';
+import {
+  SRC_DOCS_ENTRA,
+  SRC_MS_OBO,
+  SRC_RFC7523,
+  entraOboRequest,
+  entraPreset,
+} from './idp-exchange.ts';
 import { joeSignIn } from './joe.ts';
 
 const { T0 } = CAST;
@@ -51,17 +58,9 @@ const SRC_RFC8693: Source = {
   label: 'RFC 8693: OAuth 2.0 Token Exchange',
   url: 'https://www.rfc-editor.org/rfc/rfc8693',
 };
-const SRC_RFC7523: Source = {
-  label: 'RFC 7523: JWT Profile for OAuth 2.0 Authorization Grants',
-  url: 'https://www.rfc-editor.org/rfc/rfc7523',
-};
 const SRC_DOCS_XAA = soloDocs(
   'Cross App Access (ID-JAG)',
   'documentation/security/backend-authn/token-exchange/cross-app-access',
-);
-const SRC_DOCS_ENTRA = soloDocs(
-  'Microsoft Entra ID',
-  'documentation/security/backend-authn/token-exchange/idps/entra',
 );
 const SRC_OKTA: Source = {
   label: 'Okta: Configure Cross App Access',
@@ -79,10 +78,6 @@ const SRC_KEYCLOAK: Source = {
   label: 'Keycloak: Identity Assertion JWT Authorization Grant',
   url: 'https://www.keycloak.org/securing-apps/identity-assertion-jwt-authorization-grant',
 };
-const SRC_MS_OBO: Source = {
-  label: 'Microsoft: OAuth 2.0 on-behalf-of flow',
-  url: 'https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow',
-};
 
 const SOURCES: Source[] = [SRC_DRAFT, SRC_MCP, SRC_RFC8693, SRC_RFC7523, SRC_DOCS_XAA];
 /** Each identity provider's own pages, shown only on its stack. */
@@ -92,19 +87,6 @@ const IDP_SOURCES: Partial<Record<Stack['idp'], Source[]>> = {
   keycloak: [SRC_KEYCLOAK],
 };
 const ENTRA_SOURCES: Source[] = [SRC_MS_OBO, SRC_RFC7523, SRC_DOCS_ENTRA];
-
-/**
- * A token endpoint form body as agentgateway sends it: one parameter per line in the order given,
- * encoded as application/x-www-form-urlencoded. `TRUNC` stays readable.
- */
-function formBody(params: [string, string][]): string {
-  const encode = (value: string) =>
-    encodeURIComponent(value)
-      .replace(/[!'()~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
-      .replaceAll('%20', '+')
-      .replaceAll(encodeURIComponent(TRUNC), TRUNC);
-  return wire(...params.map(([key, value], i) => `${i ? '&' : ''}${key}=${encode(value)}`));
-}
 
 function policyCard(
   joeSub: string,
@@ -122,7 +104,7 @@ function policyCard(
 
 function buildMain(stack: Stack): ChapterContent {
   const idp = IDPS[stack.idp];
-  const { host, path } = splitUrl(idp.tokenEndpoint);
+  const tokenEndpoint = splitUrl(idp.tokenEndpoint);
   const joe = idp.joeSub;
   const signIn = joeSignIn(stack.idp).idToken;
 
@@ -193,7 +175,7 @@ function buildMain(stack: Stack): ChapterContent {
     '    entCrossAppAccess:',
     '      identityProvider:',
     `        backendRef: {group: agentgateway.dev, kind: AgentgatewayBackend, name: ${stack.idp}}`,
-    `        path: ${path}`,
+    `        path: ${tokenEndpoint.path}`,
     '        clientAuth: {clientId: acme-assist, method: ClientSecretBasic, secretRef: {name: idp-client}}',
     `      audience: ${WIKI_AS}`,
     `      resources: [${WIKI_MCP}]`,
@@ -324,15 +306,9 @@ function buildMain(stack: Stack): ChapterContent {
             narration: `agentgateway trades Joe's ID token for an Identity Assertion JWT Authorization Grant aimed at the wiki's authorization server (RFC 8693 token exchange). ${idp.name} checks its own policy: may this app reach the wiki for Joe? There is no consent screen. The admin decided ahead of time and can revoke it in one place.`,
             gatewayDoes: `Authenticates as the client the ID token was issued to and sends the ID token as subject_token to ${idp.name}, with no actor token, treating the returned ID-JAG as opaque.`,
             http: {
-              request: {
-                start: `POST ${path} HTTP/1.1`,
-                headers: [
-                  ['Host', host],
-                  ['Content-Type', 'application/x-www-form-urlencoded'],
-                  ['Accept', 'application/json'],
-                  ['Authorization', basicAuth('acme-assist')],
-                ],
-                body: formBody([
+              request: tokenRequest(
+                tokenEndpoint,
+                [
                   ['grant_type', 'urn:ietf:params:oauth:grant-type:token-exchange'],
                   ['subject_token', onWire(idToken)],
                   ['subject_token_type', 'urn:ietf:params:oauth:token-type:id_token'],
@@ -340,8 +316,9 @@ function buildMain(stack: Stack): ChapterContent {
                   ['audience', WIKI_AS],
                   ['scope', 'runbooks.read'],
                   ['resource', WIKI_MCP],
-                ]),
-              },
+                ],
+                'acme-assist',
+              ),
               response: {
                 start: 'HTTP/1.1 200 OK',
                 headers: [['Content-Type', 'application/json']],
@@ -369,21 +346,13 @@ function buildMain(stack: Stack): ChapterContent {
             gatewayDoes:
               'Authenticates with a second client registration, at the wiki authorization server, and sends no resource or audience, because the ID-JAG already binds them.',
             http: {
-              request: {
-                start: 'POST /token HTTP/1.1',
-                headers: [
-                  ['Host', 'auth.wiki.example'],
-                  ['Content-Type', 'application/x-www-form-urlencoded'],
-                  ['Accept', 'application/json'],
-                ],
-                body: formBody([
-                  ['grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
-                  ['assertion', onWire(idJag)],
-                  ['scope', 'runbooks.read'],
-                  ['client_id', 'agentgateway-at-wiki'],
-                  ['client_secret', `Lm5tB9wQ3xKr7VzD${TRUNC}`],
-                ]),
-              },
+              request: tokenRequest(splitUrl(`${WIKI_AS}/token`), [
+                ['grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+                ['assertion', onWire(idJag)],
+                ['scope', 'runbooks.read'],
+                ['client_id', 'agentgateway-at-wiki'],
+                ['client_secret', `Lm5tB9wQ3xKr7VzD${TRUNC}`],
+              ]),
               response: {
                 start: 'HTTP/1.1 200 OK',
                 headers: [['Content-Type', 'application/json']],
@@ -447,18 +416,13 @@ function buildMain(stack: Stack): ChapterContent {
 }
 
 function buildEntra(): ChapterContent {
-  const idp = {
-    ...IDPS.entra,
-    issuer: IDPS.entra.issuer.replace('{tenant}', TENANT_ID),
-    tokenEndpoint: IDPS.entra.tokenEndpoint.replace('{tenant}', TENANT_ID),
-  };
-  const { host, path } = splitUrl(idp.tokenEndpoint);
+  const idp = IDPS.entra;
+  const si = joeSignIn('entra');
   const joe = idp.joeSub;
-  const gatewayAppId = ENTRA.gatewayApp;
-  const entraBackend = 'entra';
+  const graphScope = 'https://graph.microsoft.com/.default';
 
   const tokens: Token[] = [
-    joeSignIn('entra').accessToken,
+    si.accessToken,
     {
       id: 'graph-token',
       name: 'Microsoft Graph access token',
@@ -490,14 +454,7 @@ function buildEntra(): ChapterContent {
     '  targetRefs:',
     '  - {group: agentgateway.dev, kind: AgentgatewayBackend, name: graph}',
     '  backend:',
-    '    entTokenExchange:',
-    '      entra:',
-    `        backendRef: {group: agentgateway.dev, kind: AgentgatewayBackend, name: ${entraBackend}}`,
-    `        tenantId: ${TENANT_ID}`,
-    '        clientAuth:',
-    `          clientId: ${gatewayAppId}`,
-    '          clientSecretRef: {name: entra-client}',
-    '        scopes: [https://graph.microsoft.com/.default]',
+    ...entraPreset(graphScope),
     '',
   );
 
@@ -569,22 +526,7 @@ function buildEntra(): ChapterContent {
             gatewayDoes:
               "Authenticates as the gateway's app registration and sends Joe's token as the assertion with requested_token_use set to on_behalf_of.",
             http: {
-              request: {
-                start: `POST ${path} HTTP/1.1`,
-                headers: [
-                  ['Host', host],
-                  ['Content-Type', 'application/x-www-form-urlencoded'],
-                  ['Accept', 'application/json'],
-                ],
-                body: formBody([
-                  ['grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
-                  ['assertion', onWire(joeAccess)],
-                  ['scope', 'https://graph.microsoft.com/.default'],
-                  ['requested_token_use', 'on_behalf_of'],
-                  ['client_id', gatewayAppId],
-                  ['client_secret', `Qv8nK2xR5mLt9WcB${TRUNC}`],
-                ]),
-              },
+              request: entraOboRequest(si, graphScope),
               response: {
                 start: 'HTTP/1.1 200 OK',
                 headers: [['Content-Type', 'application/json']],

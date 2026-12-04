@@ -1,9 +1,6 @@
 import type { IdpId, Source, StatusChip, Token } from '../types.ts';
-import { GATEWAY_HOST, TRUNC, soloDocs, sortedQuery, wire } from './common.ts';
+import { GATEWAY_HOST, STS_HOST, TRUNC, soloDocs, sortedQuery, wire } from './common.ts';
 import type { JoeSignIn } from './joe.ts';
-
-/** Stands for the STS's address inside the cluster. The STS also serves the OAuth issuer. */
-export const STS_HOST = 'sts.internal.acme.example';
 
 /** Joe's Jira connection through brokered elicitation, shared by Connect Jira and File ticket. */
 export const JIRA = {

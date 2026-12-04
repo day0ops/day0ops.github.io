@@ -5,6 +5,7 @@ export const GLOSSARY: Record<string, string> = {
   aud: 'The audience: the service this token is meant for. A service should reject tokens whose audience is not itself.',
   exp: 'Expiry time, in seconds since 1970. After this moment the token must be refused.',
   iat: 'Issued-at time, in seconds since 1970. It records when the issuer minted the token.',
+  nbf: 'Not-before time, in seconds since 1970. Before this moment the token must be refused.',
   jti: 'A unique token identifier. It lets a verifier recognise a replayed token and lets logs point at one exact token.',
   scope:
     'The permissions the token grants, as a space-separated list or an array. Each hop can keep or shrink this list but never widen it.',
@@ -30,6 +31,8 @@ export const GLOSSARY: Record<string, string> = {
   azp: 'The authorized party: the client the token was issued to. When aud names an API, azp names the app that called it.',
   cid: 'The client id in Okta access tokens: the OAuth client the token was issued to.',
   uid: "The user id in Okta access tokens: Okta's permanent identifier for the user, which does not change when the username does.",
+  'kubernetes.io':
+    'Claims that Kubernetes adds to a service account token: the namespace, pod and service account it was issued to, with their unique ids.',
   uri_san:
     'The URI subject alternative name. In an X.509-SVID it holds the SPIFFE ID, and it is the only URI the certificate carries.',
   not_before:

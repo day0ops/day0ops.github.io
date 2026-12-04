@@ -37,6 +37,8 @@ export const ENTRA = {
   gatewayApp: '5c1e7a90-2b4d-4f6a-8e13-9d0c7b3a2e41',
   // Acme Assist's app registration, which Joe signs in to.
   assistApp: '9a3f6c12-7d48-4e0b-a5c1-3e8b2d6f4a90',
+  // The Observability MCP server's app registration, the audience of its on-behalf-of tokens.
+  metricsApp: '3e9b1d47-8a2c-4f60-b5d3-7c1a0e6f2b84',
   // Joe's object id, the same in every app of the tenant.
   joeOid: 'e8a41b6d-3c07-4f95-8d2a-5b1c9e7f0a36',
 } as const;

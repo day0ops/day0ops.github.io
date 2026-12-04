@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { signIn } from '../../src/explorer/chapters/00-sign-in.ts';
 import { spiffe } from '../../src/explorer/chapters/01-spiffe.ts';
 import { brokered } from '../../src/explorer/chapters/02-brokered.ts';
+import { delegation } from '../../src/explorer/chapters/03-delegation.ts';
+import { multiHop } from '../../src/explorer/chapters/04-multi-hop.ts';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
 import { storedToken } from '../../src/explorer/chapters/07-stored-token.ts';
@@ -11,11 +13,13 @@ import {
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
   PRM_PROTOCOL_VERSION,
+  STS_HOST,
   basicAuth,
   onWire,
   splitUrl,
 } from '../../src/explorer/chapters/common.ts';
-import { ATLASSIAN_TOKENS, JIRA, STS_HOST } from '../../src/explorer/chapters/jira.ts';
+import { entraOboRequest } from '../../src/explorer/chapters/idp-exchange.ts';
+import { ATLASSIAN_TOKENS, JIRA } from '../../src/explorer/chapters/jira.ts';
 import { joeSignIn } from '../../src/explorer/chapters/joe.ts';
 import { GLOSSARY } from '../../src/explorer/glossary.ts';
 import {
@@ -26,7 +30,8 @@ import {
   guideRefs,
 } from '../../src/explorer/overview.ts';
 import type { ChapterRef } from '../../src/explorer/overview.ts';
-import { ALL_STACKS, CLOUDS, IDPS } from '../../src/explorer/stack.ts';
+import { ALL_STACKS, CAST, CLOUDS, ENTRA, IDPS } from '../../src/explorer/stack.ts';
+import { diffClaims } from '../../src/explorer/tokens.ts';
 import { validateChapters } from '../../src/explorer/validate.ts';
 import type {
   ChapterContent,
@@ -820,6 +825,393 @@ const sentences = (narration: string) => narration.split(/(?<=[.!?])\s+(?=[A-Z]|
 test('brokered and stored-token keep to 8 steps and 3 sentences of narration a step', () => {
   for (const stack of ALL_STACKS) {
     for (const c of [brokered.build(stack), storedToken.build(stack)]) {
+      for (const v of c.variants) {
+        assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
+        for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);
+      }
+    }
+  }
+});
+
+const AGENT_A_ACT = {
+  sub: 'system:serviceaccount:agents:agent-a',
+  iss: 'https://k8s.acme.example',
+};
+const MAY_ACT = {
+  sub: ['system:serviceaccount:agents:agent-a', 'system:serviceaccount:agents:agent-b'],
+};
+const token = (c: ChapterContent, id: string) => {
+  const found = c.tokens.find((t) => t.id === id);
+  assert.ok(found, `no token ${id}`);
+  return found;
+};
+const stepsText = (v: Variant) => JSON.stringify(v.steps);
+
+test('delegation mints a token for Joe that names Agent A in act', () => {
+  for (const stack of ALL_STACKS) {
+    const c = delegation.build(stack);
+    assert.equal(claim(c, 'delegated', 'sub'), IDPS[stack.idp].joeSub);
+    assert.deepEqual(claim(c, 'delegated', 'act'), AGENT_A_ACT);
+    assert.deepEqual(claim(c, 'joe-may-act', 'may_act'), MAY_ACT);
+    const first = variant(c, 'delegation').steps[0]?.http?.request;
+    assert.ok(header(first, 'X-Actor-Token'), stack.idp);
+    assert.ok(c.yaml.text.includes('actorToken:'));
+    assert.ok(!c.yaml.text.includes('entTokenExchange'));
+  }
+});
+
+test('delegation has delegation, impersonation, IdP exchange and no-may-act variants', () => {
+  for (const stack of ALL_STACKS) {
+    assert.deepEqual(
+      delegation.build(stack).variants.map((v) => v.id),
+      ['delegation', 'impersonation', 'idp-trust', 'no-may-act'],
+    );
+  }
+});
+
+test('impersonation sends no actor token and mints a token without act', () => {
+  for (const stack of ALL_STACKS) {
+    const c = delegation.build(stack);
+    const v = variant(c, 'impersonation');
+    assert.equal(
+      token(c, 'impersonated').claims.find((cl) => cl.key === 'act'),
+      undefined,
+    );
+    assert.equal(header(v.steps[0]?.http?.request, 'X-Actor-Token'), undefined);
+    assert.ok(!v.yaml?.text.includes('actorToken:'));
+    assert.ok(!stepsText(v).includes('actor_token='));
+    assert.ok(
+      v.steps.some((s) => s.inspect && 'token' in s.inspect && s.inspect.token === 'impersonated'),
+    );
+  }
+});
+
+test('the IdP exchange variant goes to the IdP, with its preset or generic RFC 8693', () => {
+  const idpTrust = (idp: (typeof ALL_STACKS)[number]['idp']) =>
+    variant(delegation.build({ idp, cloud: 'aws' }), 'idp-trust');
+  assert.ok(stepsText(idpTrust('entra')).includes('requested_token_use=on_behalf_of'));
+  assert.ok(idpTrust('okta').yaml?.text.includes('okta:'));
+  assert.ok(idpTrust('entra').yaml?.text.includes('entra:'));
+  for (const idp of ['keycloak', 'ping'] as const) {
+    assert.ok(idpTrust(idp).yaml?.text.includes('oauthTokenExchange:'), idp);
+    assert.ok(!idpTrust(idp).yaml?.text.includes('entTokenExchange'), idp);
+  }
+  for (const idp of ['okta', 'entra', 'keycloak', 'ping'] as const) {
+    const v = idpTrust(idp);
+    assert.ok(
+      v.steps.some((s) => s.to === 'idp'),
+      idp,
+    );
+    assert.ok(
+      v.steps.every((s) => s.from !== 'sts' && s.to !== 'sts'),
+      idp,
+    );
+    assert.ok(!stepsText(v).includes('actor_token='), idp);
+  }
+});
+
+test('the IdP exchange sends its form in the order the gateway writes it', () => {
+  const expected = {
+    okta: ['grant_type', 'subject_token', 'subject_token_type', 'audience', 'scope'],
+    entra: [
+      'grant_type',
+      'assertion',
+      'scope',
+      'requested_token_use',
+      'client_id',
+      'client_secret',
+    ],
+    keycloak: ['grant_type', 'subject_token', 'subject_token_type', 'audience'],
+    ping: ['grant_type', 'subject_token', 'subject_token_type', 'resource'],
+  };
+  for (const [idp, keys] of Object.entries(expected) as [keyof typeof expected, string[]][]) {
+    const request = variant(delegation.build({ idp, cloud: 'aws' }), 'idp-trust').steps.find(
+      (s) => s.to === 'idp',
+    )?.http?.request;
+    const form = new URLSearchParams((request?.body ?? '').replaceAll('\n', ''));
+    assert.deepEqual([...form.keys()], keys, idp);
+    // Entra ID's preset posts the client secret; the others authenticate with HTTP Basic.
+    const basic = idp !== 'entra';
+    assert.deepEqual(
+      request?.headers?.map(([name]) => name),
+      ['Host', 'Content-Type', 'Accept', ...(basic ? ['Authorization'] : [])],
+      idp,
+    );
+    if (basic) assert.match(header(request, 'Authorization') ?? '', /^Basic /, idp);
+  }
+});
+
+test("xaa's Entra swap and the IdP exchange share Entra ID's on-behalf-of request", () => {
+  const si = joeSignIn('entra');
+  const toIdp = (v: Variant) => v.steps.find((s) => s.to === 'idp')?.http?.request;
+  assert.deepEqual(
+    toIdp(xaa.build({ idp: 'entra', cloud: 'aws' }).variants[0]!),
+    entraOboRequest(si, 'https://graph.microsoft.com/.default'),
+  );
+  assert.deepEqual(
+    toIdp(variant(delegation.build({ idp: 'entra', cloud: 'aws' }), 'idp-trust')),
+    entraOboRequest(si, `api://${ENTRA.metricsApp}/.default`),
+  );
+});
+
+test('the IdP exchange marks its token illustrative where the IdP policy fills the claims', () => {
+  for (const idp of ['okta', 'keycloak', 'ping'] as const) {
+    const c = delegation.build({ idp, cloud: 'aws' });
+    assert.match(token(c, 'idp-token').note ?? '', /^Illustrative: /, idp);
+  }
+});
+
+test("the IdP exchange starts from Joe's access token from Sign in, without may_act", () => {
+  for (const stack of ALL_STACKS) {
+    const c = delegation.build(stack);
+    assert.deepEqual(token(c, 'joe-access'), joeSignIn(stack.idp).accessToken);
+    assert.equal(token(c, 'idp-token').derivedFrom, 'joe-access');
+  }
+});
+
+test('only the may_act step carries a chip: preview for Keycloak, confirm for the others', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      const steps = c.variants[0]!.steps.filter((s) => s.chips?.length);
+      assert.equal(steps.length, 1, stack.idp);
+      assert.deepEqual(
+        steps[0]!.chips!.map((chip) => chip.kind),
+        [stack.idp === 'keycloak' ? 'preview' : 'confirm'],
+      );
+      assert.ok(steps[0]!.narration.includes('may_act'), steps[0]!.title);
+    }
+  }
+});
+
+test('no-may-act skips the check at the STS, keeps act and leans on the CEL rule', () => {
+  for (const stack of ALL_STACKS) {
+    const c = delegation.build(stack);
+    const v = variant(c, 'no-may-act');
+    const note = c.callouts.find((n) => n.text.includes('trusted environments'))?.text ?? '';
+    assert.ok(note.includes('mutual TLS peer') && note.includes('X-Actor-Token'), stack.idp);
+    assert.ok(note.includes('each pod holds its own projected token'), stack.idp);
+    assert.ok(v.yaml?.text.includes('  skipMayActClaimValidation: true\n'));
+    assert.ok(v.yaml?.text.includes(`source.spiffeId == "${CAST.agentA.spiffe}"`));
+    const minted = token(c, 'delegated-no-may-act');
+    assert.deepEqual(claim(c, minted.id, 'act'), AGENT_A_ACT);
+    assert.equal(claim(c, minted.id, 'may_act'), undefined);
+    assert.equal(minted.derivedFrom, 'joe-access');
+  }
+});
+
+test('delegation chapters exchange at the STS inside the cluster, in the order the gateway sends', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      const exchanges = c.variants
+        .flatMap((v) => v.steps)
+        .filter((s) => s.to === 'sts' && s.http?.request);
+      assert.ok(exchanges.length > 0);
+      for (const s of exchanges) {
+        const request = s.http!.request!;
+        assert.equal(request.start, 'POST /oauth2/token HTTP/1.1');
+        assert.equal(header(request, 'Host'), STS_HOST);
+        const keys = request.body!.split('\n').map((line) => /^&?([a-z_]+)=/.exec(line)?.[1]);
+        const order = ['grant_type', 'subject_token', 'subject_token_type'];
+        if (keys.includes('actor_token')) order.push('actor_token', 'actor_token_type');
+        assert.deepEqual(keys, [...order, 'audience', 'scope'], s.title);
+        assert.ok(
+          request.body!.includes('urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange'),
+        );
+      }
+      assert.ok(c.callouts.some((n) => n.kind === 'prereq' && n.text.includes(STS_HOST)));
+      assert.ok(!/\b(?:every|each) (?:call|request)\b/i.test(allText(c)), stack.idp);
+    }
+  }
+});
+
+test('stored-token asks the STS elicitation endpoint with the form the gateway writes', () => {
+  for (const stack of ALL_STACKS) {
+    const requests = storedToken
+      .build(stack)
+      .variants.flatMap((v) => v.steps)
+      .flatMap((s) =>
+        s.from === 'gateway' && s.to === 'sts' && s.http?.request ? [s.http.request] : [],
+      );
+    assert.ok(requests.length > 0, stack.idp);
+    for (const request of requests) {
+      assert.equal(request.start, 'POST /elicitations/oauth2/token HTTP/1.1');
+      assert.deepEqual(
+        request.headers?.map(([name]) => name),
+        ['Host', 'Content-Type', 'Accept'],
+      );
+      const form = new URLSearchParams((request.body ?? '').replaceAll('\n', ''));
+      assert.deepEqual(
+        [...form.keys()],
+        ['grant_type', 'subject_token', 'subject_token_type', 'resource'],
+      );
+      const lines = (request.body ?? '').split('\n');
+      assert.equal(
+        lines[0],
+        'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange',
+      );
+      assert.equal(lines[2], '&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Ajwt');
+      assert.equal(lines[3], '&resource=tools%2Fjira-mcp');
+    }
+  }
+});
+
+test('a refused delegation is a 401 unauthorized_client at the STS and a 500 for the agent', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      const text = allText(c);
+      assert.ok(text.includes('401 unauthorized_client'), stack.idp);
+      assert.ok(text.includes('HTTP 500'), stack.idp);
+      assert.ok(!text.includes('invalid_grant'), stack.idp);
+    }
+  }
+});
+
+test('delegation chapters send the start of the tokens they show, and mask client secrets', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      const shown = new Set(c.tokens.filter((t) => t.format === 'jwt').map(onWire));
+      const sent = allText(c).match(/eyJ[\w-]*…/g) ?? [];
+      assert.ok(sent.length > 0, stack.idp);
+      for (const value of sent) assert.ok(shown.has(value), `${stack.idp}: ${value}`);
+      for (const secret of allText(c).match(/client_secret=[^\\&\n"]*/g) ?? []) {
+        assert.ok(secret.endsWith('…'), secret);
+      }
+    }
+  }
+});
+
+test('multi-hop nests act and carries may_act forward', () => {
+  for (const stack of ALL_STACKS) {
+    const c = multiHop.build(stack);
+    const final = token(c, 'logs-token');
+    assert.deepEqual(claim(c, 'logs-token', 'act'), {
+      sub: 'system:serviceaccount:agents:agent-b',
+      iss: 'https://k8s.acme.example',
+      act: AGENT_A_ACT,
+    });
+    assert.deepEqual(claim(c, 'logs-token', 'may_act'), MAY_ACT);
+    assert.deepEqual(claim(c, 'agent-b-token', 'may_act'), MAY_ACT);
+    assert.equal(claim(c, 'logs-token', 'sub'), IDPS[stack.idp].joeSub);
+    const parent = c.tokens.find((t) => t.id === final.derivedFrom);
+    assert.ok(parent);
+    assert.ok(['narrowed', 'same'].includes(diffClaims(parent, final).get('scope') ?? ''));
+  }
+});
+
+// Checked against the CEL engine of agentgateway Enterprise 2026.12.
+const CHAIN_RULE =
+  'has(jwt.act) && jwt.act.recurse("act").all(a, a.sub in' +
+  ' ["system:serviceaccount:agents:agent-a", "system:serviceaccount:agents:agent-b"])';
+
+test('multi-hop checks every actor in the act chain with recurse()', () => {
+  for (const stack of ALL_STACKS) {
+    const c = multiHop.build(stack);
+    assert.deepEqual(
+      c.variants.flatMap(policies).map((p) => p.expression),
+      [CHAIN_RULE],
+    );
+    assert.ok(!allText(c).includes('adds recurse()'), stack.idp);
+    const check = stepsText(c.variants[0]!);
+    assert.ok(
+      check.includes('with an act that is not an object, which recurse() rejects as an error'),
+    );
+    assert.ok(check.includes('would get HTTP 403 here'));
+  }
+});
+
+test('multi-hop highlights the YAML of each exchange it shows', () => {
+  for (const stack of ALL_STACKS) {
+    const c = multiHop.build(stack);
+    const lines = c.yaml.text.split('\n');
+    const ranges = c.variants[0]!.steps.filter((s) => s.to === 'sts').map((s) => s.yamlLines!);
+    assert.equal(ranges.length, 2);
+    for (const [start, end] of ranges) {
+      assert.match(lines[start - 1]!, /^ *oauthTokenExchange:$/);
+      assert.match(lines[end - 1]!, /^ *scopes: /);
+    }
+    const [first, second] = ranges as [[number, number], [number, number]];
+    assert.ok(first[1] < second[0]);
+    assert.ok(lines.slice(first[1], second[0]).some((l) => l.includes('name: logs-delegation')));
+  }
+});
+
+test('delegation chapters say the STS issues the scope the policy asks for, and cannot widen it', () => {
+  for (const stack of ALL_STACKS) {
+    const d = delegation.build(stack);
+    const claim = { okta: 'scp', entra: 'scp', keycloak: 'scope', ping: 'scope' }[stack.idp];
+    const steps = stepsText(variant(d, 'delegation'));
+    assert.ok(steps.includes('the scope the policy asks for'));
+    assert.ok(steps.includes(`the ${claim} claim of Joe's token holds`), stack.idp);
+    assert.ok(steps.includes('400 invalid_scope'));
+    assert.ok(!allText(d).includes('keeps only'), stack.idp);
+    const note = multiHop.build(stack).callouts.find((n) => n.text.includes('cannot widen'))?.text;
+    assert.ok(note, stack.idp);
+    assert.ok(note.includes(`the ${claim} claim of Joe's token at the first hop`), stack.idp);
+    assert.ok(note.includes('400 invalid_scope'));
+  }
+});
+
+test('delegation chapters say the STS checks actor tokens with TokenReview, and that agents can call the STS', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      assert.ok(
+        c.callouts.some((n) => n.kind === 'prereq' && n.text.includes('Kubernetes TokenReview')),
+        stack.idp,
+      );
+    }
+    assert.ok(
+      delegation.build(stack).callouts.some((n) => n.text.includes('call the STS directly')),
+      stack.idp,
+    );
+    assert.ok(
+      delegation
+        .build(stack)
+        .callouts.some(
+          (n) =>
+            n.kind === 'prereq' &&
+            n.text.includes('a Kubernetes TokenReview, which k8sConfig.audiences turns on'),
+        ),
+      stack.idp,
+    );
+  }
+});
+
+// A backend policy sets at most one of auth, workloadIdentity, tokenExchange, entTokenExchange,
+// entCrossAppAccess, entAws and entConnector.
+test('delegation chapters say a backend cannot both exchange a token and mint a WIMSE proof', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+      const today = c.callouts.find(
+        (n) => n.kind === 'today' && n.text.startsWith('A backend has one auth mechanism'),
+      )?.text;
+      assert.ok(today, c.flow);
+      assert.ok(today.includes('cannot exchange or inject a token'), c.flow);
+      assert.ok(today.includes('mint a WIMSE proof'));
+      assert.ok(today.includes('A bearer token the caller already sends can still be bound'));
+      assert.ok(today.includes('bindAccessToken'));
+      assert.ok(!today.includes('not both'), today);
+    }
+  }
+});
+
+test('multi-hop checks the chain with the same CEL in the policy card and the YAML', () => {
+  for (const stack of ALL_STACKS) {
+    const c = multiHop.build(stack);
+    const [card] = c.variants.flatMap(policies);
+    const folded = /- >-\n((?: {10}.+\n)+)/.exec(c.yaml.text)?.[1];
+    assert.equal(
+      folded
+        ?.trim()
+        .split(/\s*\n\s*/)
+        .join(' '),
+      card?.expression,
+    );
+  }
+});
+
+test('delegation chapters keep to 8 steps and 3 sentences of narration a step', () => {
+  for (const stack of ALL_STACKS) {
+    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
       for (const v of c.variants) {
         assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
         for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);

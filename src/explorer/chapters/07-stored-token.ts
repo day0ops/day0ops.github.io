@@ -3,11 +3,13 @@ import type { Callout, ChapterContent, ChapterDef, Source, Stack, Step } from '.
 import {
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
+  STS_HOST,
   TRUNC,
   lineRange,
   onWire,
   soloDocs,
   splitUrl,
+  tokenRequest,
   wire,
 } from './common.ts';
 import {
@@ -18,7 +20,6 @@ import {
   SRC_ELICITATIONS,
   SRC_MS_CLAIMS,
   SRC_SETUP,
-  STS_HOST,
   atlassianAuthorize,
   brokeredYaml,
   ownerClaim,
@@ -104,20 +105,12 @@ function build(stack: Stack): ChapterContent {
     gatewayDoes:
       "Sends a token exchange to the STS elicitation endpoint, with the backend's namespace and name as the resource.",
     http: {
-      request: {
-        start: `POST ${STS_PATH} HTTP/1.1`,
-        headers: [
-          ['Host', STS_HOST],
-          ['Content-Type', 'application/x-www-form-urlencoded'],
-          ['Accept', 'application/json'],
-        ],
-        body: wire(
-          'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange',
-          `&subject_token=${onWire(at)}`,
-          '&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Ajwt',
-          `&resource=${encodeURIComponent(JIRA.resource)}`,
-        ),
-      },
+      request: tokenRequest({ host: STS_HOST, path: STS_PATH }, [
+        ['grant_type', 'urn:ietf:params:oauth:grant-type:token-exchange'],
+        ['subject_token', onWire(at)],
+        ['subject_token_type', 'urn:ietf:params:oauth:token-type:jwt'],
+        ['resource', JIRA.resource],
+      ]),
     },
     inPlay: ['joe-access'],
     yamlLines: lineRange(yaml, 'entTokenExchange:', 'elicitation: {}'),

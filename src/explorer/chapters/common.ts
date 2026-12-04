@@ -7,6 +7,9 @@ export const TRUNC = '…';
 /** The public host of agentgateway in the scenario. */
 export const GATEWAY_HOST = 'gateway.acme.example';
 
+/** Stands for the STS's address inside the cluster. The STS also serves the OAuth issuer. */
+export const STS_HOST = 'sts.internal.acme.example';
+
 /** Where the identity provider and the gateway's OAuth issuer send Acme Assist's codes. */
 export const ASSIST_CALLBACK = 'https://assist.acme.example/callback';
 
@@ -85,6 +88,44 @@ export function sortedQuery(params: Record<string, string>): string {
     .join('&');
 }
 
+/**
+ * A token endpoint form body as the proxy writes one with Rust's `form_urlencoded`: one parameter
+ * per line in the order given, `*` kept, `~` encoded as `%7E` and a space as `+`. `TRUNC` stays
+ * readable.
+ * @param params the parameters, in the order the gateway writes them.
+ * @returns the body, with `&` starting every line after the first.
+ */
+export function formBody(params: [string, string][]): string {
+  const encode = (value: string) =>
+    encodeURIComponent(value)
+      .replace(/[!'()~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+      .replaceAll('%20', '+')
+      .replaceAll(encodeURIComponent(TRUNC), TRUNC);
+  return wire(...params.map(([key, value], i) => `${i ? '&' : ''}${key}=${encode(value)}`));
+}
+
+/**
+ * A token request as agentgateway sends it: the form headers, HTTP Basic client authentication
+ * when the client uses it, and the form body.
+ * @param endpoint the host and path of the token endpoint.
+ * @param params the form parameters, in the order the gateway writes them.
+ * @param basicClient the client id, when the gateway authenticates with HTTP Basic.
+ * @returns the request.
+ */
+export function tokenRequest(
+  endpoint: { host: string; path: string },
+  params: [string, string][],
+  basicClient?: string,
+): HttpMessage {
+  const headers: [string, string][] = [
+    ['Host', endpoint.host],
+    ['Content-Type', 'application/x-www-form-urlencoded'],
+    ['Accept', 'application/json'],
+  ];
+  if (basicClient) headers.push(['Authorization', basicAuth(basicClient)]);
+  return { start: `POST ${endpoint.path} HTTP/1.1`, headers, body: formBody(params) };
+}
+
 /** Splits `https://host/path` into host and path without percent-encoding placeholders. */
 export function splitUrl(url: string): { host: string; path: string } {
   const m = /^https:\/\/([^/]+)(\/.*)$/.exec(url);
@@ -97,11 +138,19 @@ export function splitUrl(url: string): { host: string; path: string } {
  * @param yaml the document.
  * @param first text on the first line of the range.
  * @param last text on the last line, searched from the first line on; defaults to the first line.
+ * @param after text on a line at or before the range, when earlier lines match `first` too.
  * @returns the first and last line numbers.
  */
-export function lineRange(yaml: string, first: string, last = first): [number, number] {
+export function lineRange(
+  yaml: string,
+  first: string,
+  last = first,
+  after?: string,
+): [number, number] {
   const lines = yaml.split('\n');
-  const start = lines.findIndex((line) => line.includes(first));
+  const from = after === undefined ? 0 : lines.findIndex((line) => line.includes(after));
+  if (from < 0) throw new Error(`no YAML line with ${after}`);
+  const start = lines.findIndex((line, i) => i >= from && line.includes(first));
   const end = lines.findIndex((line, i) => i >= start && line.includes(last));
   if (start < 0 || end < 0) throw new Error(`no YAML line with ${start < 0 ? first : last}`);
   return [start + 1, end + 1];
