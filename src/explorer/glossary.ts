@@ -1,0 +1,27 @@
+/** Plain-language definitions of token claims, keyed by claim name. */
+export const GLOSSARY: Record<string, string> = {
+  iss: 'The issuer: who created and signed this token. A verifier only trusts tokens from issuers it has been configured to accept.',
+  sub: 'The subject: who the token is about. For a delegated token this is the person the work is done for, not the software doing it.',
+  aud: 'The audience: the service this token is meant for. A service should reject tokens whose audience is not itself.',
+  exp: 'Expiry time, in seconds since 1970. After this moment the token must be refused.',
+  iat: 'Issued-at time, in seconds since 1970. It records when the issuer minted the token.',
+  jti: 'A unique token identifier. It lets a verifier recognise a replayed token and lets logs point at one exact token.',
+  scope:
+    'The permissions the token grants, as a space-separated list. Each hop can keep or shrink this list but never widen it.',
+  act: 'The actor claim: who is acting on behalf of the subject. Nested act claims record a chain of delegation, with the most recent actor outermost.',
+  may_act:
+    'States which actor is allowed to act on behalf of the subject. A token exchange checks it before issuing a delegated token.',
+  client_id: 'The identifier of the OAuth client the token was issued to.',
+  typ: 'The token type, such as an access token or an ID token. It stops one kind of token being accepted in place of another.',
+  nonce:
+    'A one-time value from the sign-in request, echoed back in the token so the client can tie the token to its own request.',
+  auth_time:
+    'When the user last actually authenticated, in seconds since 1970. It can be older than iat.',
+  acr: 'The authentication context class: how strong the sign-in was, for example whether multi-factor authentication was used.',
+  amr: 'The authentication methods used to sign in, such as a password or a one-time code.',
+  resource:
+    'The resource indicator: the specific service the client asks the token to be valid for.',
+  cnf: 'The confirmation claim. It binds the token to a key held by the caller, so a stolen token is useless without that key.',
+  wth: 'A thumbprint of the key a workload presented when requesting the token, tying the token to that workload.',
+  ath: 'A hash of the access token, carried in a proof so the proof is only valid for that one token.',
+};
