@@ -10,12 +10,15 @@ import { wimse } from '../../src/explorer/chapters/05-wimse.ts';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
 import { storedToken } from '../../src/explorer/chapters/07-stored-token.ts';
+import { connectors } from '../../src/explorer/chapters/08-connectors.ts';
 import {
   GATEWAY_HOST,
   MCP_PROTOCOL_VERSION,
   PRM_PROTOCOL_VERSION,
   STS_HOST,
+  TRUNC,
   basicAuth,
+  formBody,
   onWire,
   splitUrl,
 } from '../../src/explorer/chapters/common.ts';
@@ -1382,6 +1385,198 @@ test('wimse keeps to 8 steps and 3 sentences of narration a step', () => {
       assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
       for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);
     }
+  }
+});
+
+const CONNECTORS_UI = 'https://agentgateway-ui.acme.example';
+const allSteps = (c: ChapterContent) => c.variants.flatMap((v) => v.steps);
+// Objects cut to `{…}` parse as empty.
+const sseData = (body: string | undefined) =>
+  JSON.parse((body ?? '').replace(/^[\s\S]*?data: /, '').replaceAll(`{${TRUNC}}`, '{}'));
+
+test('connectors names the challenge, both URL elicitation shapes, revoke and the 5 minute cache', () => {
+  for (const stack of ALL_STACKS) {
+    const c = connectors.build(stack);
+    const text = allText(c);
+    for (const s of ['solo_connector_authorization_required', 'input_required', '-32042']) {
+      assert.ok(text.includes(s), `${stack.idp}: ${s}`);
+    }
+    assert.match(text, /5 minutes/);
+    assert.ok(c.variants.some((v) => v.id === 'revoke'));
+    assert.ok(
+      c.callouts.some(
+        (n) => n.kind === 'note' && /brokered/i.test(n.text) && /connectors/i.test(n.text),
+      ),
+    );
+    assert.ok(c.callouts.some((n) => n.kind === 'prereq' && n.text.includes('Postgres')));
+  }
+});
+
+test("connectors exchanges Joe's access token at the identity service in the order the gateway sends", () => {
+  for (const stack of ALL_STACKS) {
+    const c = connectors.build(stack);
+    const at = c.tokens.find((t) => t.id === 'joe-access');
+    assert.ok(at);
+    const exchanges = allSteps(c).filter((s) => s.from === 'gateway' && s.to === 'identity');
+    assert.ok(exchanges.length >= 3);
+    for (const s of exchanges) {
+      assert.equal(
+        s.http?.request?.body,
+        formBody([
+          ['grant_type', 'urn:ietf:params:oauth:grant-type:token-exchange'],
+          ['subject_token', onWire(at)],
+          ['subject_token_type', 'urn:ietf:params:oauth:token-type:jwt'],
+          ['requested_token_type', 'urn:ietf:params:oauth:token-type:access_token'],
+          ['audience', TRUNC],
+        ]),
+      );
+      assert.equal(header(s.http?.request, 'Authorization'), undefined);
+      assert.equal(header(s.http?.response, 'Cache-Control'), 'no-store');
+    }
+    const challenge = variant(c, 'main').steps.find((s) => s.to === 'identity')?.http?.response;
+    assert.equal(challenge?.start, 'HTTP/1.1 400 Bad Request');
+    const body = JSON.parse(challenge?.body ?? '{}');
+    assert.equal(body.error, 'solo_connector_authorization_required');
+    assert.equal(body.solo_connector.status, 'unauthorized');
+    assert.equal(body.solo_connector.grant_url, `${CONNECTORS_UI}/connectors?audience=${TRUNC}`);
+  }
+});
+
+test('connectors answers Agent A by its declared capability: instructions, then error -32042', () => {
+  const steps = variant(connectors.build(ALL_STACKS[0]!), 'main').steps;
+  const init = steps[0]?.http?.request?.body ?? '';
+  assert.match(init, /"protocolVersion":"2025-11-25"/);
+  assert.match(init, /"capabilities":\{"elicitation":\{"url":\{\}\}\}/);
+  const opened = steps.find((s) => s.from === 'gateway' && s.to === 'agent-a')?.http?.response;
+  assert.ok(
+    sseData(opened?.body).result.instructions.endsWith(
+      `\n\nGitHub requires authorization: ${CONNECTORS_UI}/connectors?audience=${TRUNC}`,
+    ),
+  );
+  const call = steps.find(
+    (s) => s.from === 'agent-a' && s.http?.response?.body?.includes('-32042'),
+  );
+  const { error } = sseData(call?.http?.response?.body);
+  assert.equal(error.code, -32042);
+  assert.equal(error.message, 'Authorize GitHub to continue');
+  assert.deepEqual(Object.keys(error.data.elicitations[0]), [
+    'mode',
+    'message',
+    'url',
+    'elicitationId',
+  ]);
+  assert.equal(error.data.elicitations[0].mode, 'url');
+});
+
+test("connectors hands off with Joe's UI token, which names the same user as his access token", () => {
+  for (const stack of ALL_STACKS) {
+    const c = connectors.build(stack);
+    const ui = c.tokens.find((t) => t.id === 'joe-ui');
+    assert.ok(ui);
+    const handOff = variant(c, 'main').steps.find((s) => s.from === 'joe' && s.to === 'identity');
+    assert.equal(header(handOff?.http?.request, 'Authorization'), `Bearer ${onWire(ui)}`);
+    assert.match(
+      header(handOff?.http?.response, 'Set-Cookie') ?? '',
+      /^__Host-agw_connector_flow_[\w-]{16}=…; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/,
+    );
+    assert.equal(claim(c, 'joe-ui', 'iss'), claim(c, 'joe-access', 'iss'));
+    const subject = stack.idp === 'entra' ? 'oid' : 'sub';
+    assert.equal(claim(c, 'joe-ui', subject), claim(c, 'joe-access', subject));
+    assert.equal(c.yaml.text.includes('subjectClaim: oid'), stack.idp === 'entra');
+    const trusted = /trust:[\s\S]*?audiences: \[([^\]]*)\]/.exec(c.yaml.text)?.[1].split(', ');
+    for (const t of ['joe-ui', 'joe-access'])
+      assert.ok(trusted?.includes(String(claim(c, t, 'aud'))));
+    assert.ok(c.yaml.text.includes(`admins:\n    - issuer: ${claim(c, 'joe-access', 'iss')}`));
+    const adminClaim = /admins:[\s\S]*?claim: (\w+)/.exec(c.yaml.text)?.[1];
+    const readsClaim = new RegExp(`trust\\.admins rule reads (a|the) ${adminClaim} claim`);
+    assert.ok(
+      c.callouts.some((n) => n.kind === 'prereq' && readsClaim.test(n.text)),
+      stack.idp,
+    );
+  }
+});
+
+test('connectors sends Joe to GitHub with PKCE and redeems the code with the verifier', () => {
+  const c = connectors.build(ALL_STACKS[0]!);
+  const steps = variant(c, 'main').steps;
+  const consent = steps.find((s) => s.from === 'joe' && s.to === 'github')?.http?.request;
+  const query = new URLSearchParams(consent?.start.split(' ')[1]?.split('?')[1]);
+  assert.equal(query.get('code_challenge_method'), 'S256');
+  assert.equal(query.get('redirect_uri'), `${CONNECTORS_UI}/api/connectors/v1/callback`);
+  assert.equal(query.get('response_type'), 'code');
+  const redeem = steps.find((s) => s.from === 'identity' && s.to === 'github')?.http?.request;
+  const form = new URLSearchParams((redeem?.body ?? '').replaceAll('\n', ''));
+  assert.deepEqual(
+    [...form.keys()],
+    ['client_id', 'client_secret', 'code', 'code_verifier', 'grant_type', 'redirect_uri'],
+  );
+  assert.equal(form.get('grant_type'), 'authorization_code');
+  assert.ok(form.get('client_secret')?.endsWith(TRUNC));
+  assert.equal(form.get('client_id'), query.get('client_id'));
+  assert.equal(form.get('redirect_uri'), query.get('redirect_uri'));
+  assert.ok(c.yaml.text.includes(`clientId: ${query.get('client_id')}`));
+});
+
+test("connectors sends the GitHub token, not Joe's, to GitHub MCP and caches it up to 5 minutes", () => {
+  for (const stack of ALL_STACKS) {
+    const c = connectors.build(stack);
+    const forwards = allSteps(c).filter((s) => s.to === 'github-mcp');
+    assert.ok(forwards.length >= 2);
+    for (const s of forwards) {
+      assert.match(header(s.http?.request, 'Authorization') ?? '', /^Bearer gho_/);
+      assert.equal(header(s.http?.request, 'Host'), 'api.githubcopilot.com');
+    }
+    const issued = variant(c, 'revoke').steps.find(
+      (s) => s.to === 'identity' && s.http?.response?.start === 'HTTP/1.1 200 OK',
+    );
+    assert.equal(JSON.parse(issued?.http?.response?.body ?? '{}').expires_in, 300);
+    assert.match(issued?.gatewayDoes ?? '', /5 minutes/);
+  }
+});
+
+test('connectors revoke answers 204, serves cached calls, then sends the open session to Joe again', () => {
+  const steps = variant(connectors.build(ALL_STACKS[0]!), 'revoke').steps;
+  const at = (pred: (s: (typeof steps)[number]) => boolean) => steps.findIndex(pred);
+  const revoke = at((s) => s.http?.request?.start.startsWith('DELETE ') ?? false);
+  assert.match(
+    steps[revoke]?.http?.request?.start ?? '',
+    /^DELETE \/api\/connectors\/v1\/grants\/[0-9a-f-]{36} HTTP\/1\.1$/,
+  );
+  assert.equal(steps[revoke]?.http?.response?.start, 'HTTP/1.1 204 No Content');
+  const cached = at((s) => s.to === 'github-mcp');
+  const challenged = at((s) => s.http?.response?.body?.includes('"status": "revoked"') ?? false);
+  const answered = at((s) => s.from === 'gateway' && s.to === 'agent-a');
+  const reopened = at((s) => s.http?.request?.body?.includes('"method":"initialize"') ?? false);
+  assert.ok(
+    revoke < cached && cached < challenged && challenged < answered && answered < reopened,
+    `${steps.length}`,
+  );
+  // A Streamable HTTP target keeps the open session and answers it like an unauthorized call.
+  const { error } = sseData(steps[answered]?.http?.response?.body);
+  assert.equal(error.code, -32042);
+  assert.equal(error.data.elicitations[0].url, `${CONNECTORS_UI}/connectors?audience=${TRUNC}`);
+  assert.ok(steps.every((s) => !s.http?.response?.start.startsWith('HTTP/1.1 5')));
+  // Only an SSE target stops on the failed send; a stdio target cannot carry a connector.
+  assert.match(steps[answered]?.narration ?? '', /On an SSE target/);
+  assert.doesNotMatch(allText(connectors.build(ALL_STACKS[0]!)), /stdio/);
+  assert.ok(
+    sseData(steps[reopened]?.http?.response?.body).result.instructions.endsWith(
+      `GitHub requires authorization: ${CONNECTORS_UI}/connectors?audience=${TRUNC}`,
+    ),
+  );
+});
+
+test('connectors keeps to 8 steps and 3 sentences a step, and shows no internal endpoint', () => {
+  for (const stack of ALL_STACKS) {
+    const c = connectors.build(stack);
+    for (const v of c.variants) {
+      assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
+      for (const s of v.steps) {
+        assert.ok(sentences(s.narration).length <= 3, s.narration);
+        assert.equal(s.gatewayDoes !== undefined, s.from === 'gateway' || s.to === 'gateway');
+      }
+    }
+    assert.ok(!allText(c).includes('oauth2/token'));
   }
 });
 

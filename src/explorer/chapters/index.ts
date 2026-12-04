@@ -7,6 +7,7 @@ import { multiHop } from './04-multi-hop.ts';
 import { wimse } from './05-wimse.ts';
 import { xaa } from './06-xaa.ts';
 import { storedToken } from './07-stored-token.ts';
+import { connectors } from './08-connectors.ts';
 
 /** All chapters in display order. */
 export const CHAPTERS: ChapterDef[] = [
@@ -18,4 +19,5 @@ export const CHAPTERS: ChapterDef[] = [
   wimse,
   xaa,
   storedToken,
+  connectors,
 ];

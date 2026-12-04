@@ -43,12 +43,17 @@ export const MCP_PROTOCOL_VERSION = '2025-11-25';
 /** The MCP protocol version the gateway hard-codes in its protected resource metadata. */
 export const PRM_PROTOCOL_VERSION = '2025-06-18';
 
-/** An MCP initialize request from the named client. */
-export function initialize(client: string): string {
+/**
+ * An MCP initialize request from the named client.
+ * @param client the client's name in clientInfo.
+ * @param capabilities the client capabilities as JSON, none by default.
+ * @returns the request body.
+ */
+export function initialize(client: string, capabilities = '{}'): string {
   return wire(
     '{"jsonrpc":"2.0","id":1,"method":"initialize",',
     ` "params":{"protocolVersion":"${MCP_PROTOCOL_VERSION}",`,
-    '  "capabilities":{},',
+    `  "capabilities":${capabilities},`,
     `  "clientInfo":{"name":"${client}","version":"1.4.0"}}}`,
   );
 }
