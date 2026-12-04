@@ -8,7 +8,7 @@ export const SITE = {
 } as const;
 
 /** Paths served normally but kept out of the sitemap and marked noindex for search engines. */
-const UNLISTED_PATHS: readonly string[] = ['/mcp-tool-modes/'];
+const UNLISTED_PATHS: readonly string[] = ['/mcp-tool-modes/', '/agent-identity/'];
 
 const withTrailingSlash = (path: string) => (path.endsWith('/') ? path : `${path}/`);
 
