@@ -23,5 +23,8 @@ export const GLOSSARY: Record<string, string> = {
     'The resource indicator: the specific service the client asks the token to be valid for.',
   cnf: 'The confirmation claim. It binds the token to a key held by the caller, so a stolen token is useless without that key.',
   wth: 'A thumbprint of the key a workload presented when requesting the token, tying the token to that workload.',
+  scp: 'The scopes a Microsoft Entra ID token carries, as a space-separated list. It is the Entra counterpart of scope.',
+  tid: 'The tenant id: which Microsoft Entra ID directory issued the token and signed Joe in.',
+  oid: 'The object id: the permanent identifier of the user in the Microsoft Entra ID directory. It is the same in every app, unlike sub.',
   ath: 'A hash of the access token, carried in a proof so the proof is only valid for that one token.',
 };
