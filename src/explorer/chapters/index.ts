@@ -4,6 +4,7 @@ import { spiffe } from './01-spiffe.ts';
 import { brokered } from './02-brokered.ts';
 import { delegation } from './03-delegation.ts';
 import { multiHop } from './04-multi-hop.ts';
+import { wimse } from './05-wimse.ts';
 import { xaa } from './06-xaa.ts';
 import { storedToken } from './07-stored-token.ts';
 
@@ -14,6 +15,7 @@ export const CHAPTERS: ChapterDef[] = [
   brokered,
   delegation,
   multiHop,
+  wimse,
   xaa,
   storedToken,
 ];

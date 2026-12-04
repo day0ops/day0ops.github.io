@@ -23,7 +23,8 @@ export const GLOSSARY: Record<string, string> = {
   resource:
     'The resource indicator: the specific service the client asks the token to be valid for.',
   cnf: 'The confirmation claim. It binds the token to a key held by the caller, so a stolen token is useless without that key.',
-  wth: 'A thumbprint of the key a workload presented when requesting the token, tying the token to that workload.',
+  wth: 'A hash of the Workload Identity Token that a proof is bound to. The receiver hashes the WIT sent with the proof and refuses the proof if the two differ.',
+  oth: 'Hashes of the other tokens sent with a proof, keyed by the header that carries each, so none of them can be swapped without breaking the proof.',
   scp: 'The scopes the token grants, in Microsoft Entra ID and Okta tokens. It is their counterpart of scope.',
   tid: 'The tenant id: which Microsoft Entra ID directory issued the token and signed Joe in.',
   oid: 'The object id: the permanent identifier of the user in the Microsoft Entra ID directory. It is the same in every app, unlike sub.',
@@ -31,6 +32,8 @@ export const GLOSSARY: Record<string, string> = {
   azp: 'The authorized party: the client the token was issued to. When aud names an API, azp names the app that called it.',
   cid: 'The client id in Okta access tokens: the OAuth client the token was issued to.',
   uid: "The user id in Okta access tokens: Okta's permanent identifier for the user, which does not change when the username does.",
+  'istio.io':
+    "Claims that istiod adds to a Workload Identity Token: the mesh trust domain, and the workload's name (its service account), namespace and pod.",
   'kubernetes.io':
     'Claims that Kubernetes adds to a service account token: the namespace, pod and service account it was issued to, with their unique ids.',
   uri_san:

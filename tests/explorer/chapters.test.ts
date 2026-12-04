@@ -6,6 +6,7 @@ import { spiffe } from '../../src/explorer/chapters/01-spiffe.ts';
 import { brokered } from '../../src/explorer/chapters/02-brokered.ts';
 import { delegation } from '../../src/explorer/chapters/03-delegation.ts';
 import { multiHop } from '../../src/explorer/chapters/04-multi-hop.ts';
+import { wimse } from '../../src/explorer/chapters/05-wimse.ts';
 import { CHAPTERS } from '../../src/explorer/chapters/index.ts';
 import { xaa } from '../../src/explorer/chapters/06-xaa.ts';
 import { storedToken } from '../../src/explorer/chapters/07-stored-token.ts';
@@ -31,7 +32,7 @@ import {
 } from '../../src/explorer/overview.ts';
 import type { ChapterRef } from '../../src/explorer/overview.ts';
 import { ALL_STACKS, CAST, CLOUDS, ENTRA, IDPS } from '../../src/explorer/stack.ts';
-import { diffClaims } from '../../src/explorer/tokens.ts';
+import { diffClaims, encodeJwt } from '../../src/explorer/tokens.ts';
 import { validateChapters } from '../../src/explorer/validate.ts';
 import type {
   ChapterContent,
@@ -63,12 +64,19 @@ test('all chapters validate for all stacks', () => {
 });
 
 // docs.solo.io versions only LTS releases, so agentgateway docs links follow latest, which was
-// 2026.12.0 when the explorer was verified.
-test('every agentgateway docs link follows latest', () => {
+// 2026.12.0 when the explorer was verified. Istio docs, Solo's and upstream, stay versioned.
+test('agentgateway docs links follow latest and Istio docs links name a version', () => {
   for (const def of CHAPTERS) {
     for (const stack of ALL_STACKS) {
       for (const source of def.build(stack).sources) {
+        if (source.url.startsWith('https://istio.io/')) {
+          assert.ok(!source.url.includes('/latest/'), source.url);
+        }
         if (!source.url.startsWith('https://docs.solo.io/')) continue;
+        if (!source.url.startsWith('https://docs.solo.io/agentgateway/')) {
+          assert.ok(!source.url.includes('/latest/'), source.url);
+          continue;
+        }
         assert.ok(
           source.url.startsWith('https://docs.solo.io/agentgateway/kubernetes/latest/'),
           source.url,
@@ -1178,15 +1186,15 @@ test('delegation chapters say the STS checks actor tokens with TokenReview, and 
 
 // A backend policy sets at most one of auth, workloadIdentity, tokenExchange, entTokenExchange,
 // entCrossAppAccess, entAws and entConnector.
-test('delegation chapters say a backend cannot both exchange a token and mint a WIMSE proof', () => {
+test('delegation and WIMSE chapters say a backend cannot both exchange a token and mint a proof', () => {
   for (const stack of ALL_STACKS) {
-    for (const c of [delegation.build(stack), multiHop.build(stack)]) {
+    for (const c of [delegation.build(stack), multiHop.build(stack), wimse.build(stack)]) {
       const today = c.callouts.find(
         (n) => n.kind === 'today' && n.text.startsWith('A backend has one auth mechanism'),
       )?.text;
       assert.ok(today, c.flow);
       assert.ok(today.includes('cannot exchange or inject a token'), c.flow);
-      assert.ok(today.includes('mint a WIMSE proof'));
+      assert.ok(/mint a (WIMSE )?proof/.test(today), today);
       assert.ok(today.includes('A bearer token the caller already sends can still be bound'));
       assert.ok(today.includes('bindAccessToken'));
       assert.ok(!today.includes('not both'), today);
@@ -1216,6 +1224,163 @@ test('delegation chapters keep to 8 steps and 3 sentences of narration a step', 
         assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
         for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);
       }
+    }
+  }
+});
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('base64url');
+
+test('wimse shows WITs typed wit+jwt with a cnf key, and an ES256 WPT that lives 60 seconds', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    for (const id of ['agent-b-wit', 'gateway-wit']) {
+      assert.equal(token(c, id).header?.typ, 'wit+jwt', id);
+      assert.ok(claim(c, id, 'cnf'), id);
+    }
+    assert.equal(token(c, 'wpt').header?.typ, 'application/wpt+jwt');
+    assert.equal(token(c, 'wpt').header?.alg, 'ES256');
+    assert.equal(Number(claim(c, 'wpt', 'exp')) - Number(claim(c, 'wpt', 'iat')), 60);
+    assert.ok(claim(c, 'wpt', 'wth'));
+  }
+});
+
+test('wimse enforces PeerBound at the gateway and RequireProof at the waypoint, and emits proofs', () => {
+  for (const stack of ALL_STACKS) {
+    const { text } = wimse.build(stack).yaml;
+    for (const line of [
+      'mode: PeerBound',
+      'mode: RequireProof',
+      'mode: SourceDelegation',
+      'emitProof: true',
+    ]) {
+      assert.ok(text.includes(line), line);
+    }
+  }
+});
+
+test('wimse authorizes the original workload with the same CEL in the policy card and the YAML', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const cards = c.variants.flatMap(policies);
+    assert.ok(cards.length > 0);
+    for (const card of cards) {
+      assert.ok(card.expression.includes('workloadIdentity.original.identity'), card.expression);
+    }
+    const folded = /- >-\n((?: {10}.+\n)+)/.exec(c.yaml.text)?.[1];
+    assert.equal(
+      folded
+        ?.trim()
+        .split(/\s*\n\s*/)
+        .join(' '),
+      cards[0]?.expression,
+    );
+  }
+});
+
+test('wimse answers a call that skips the gateway with 401, and a replayed proof with 403', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const skip = variant(c, 'skip-gateway').steps.at(-1);
+    assert.equal(skip?.from, 'waypoint');
+    assert.match(skip?.http?.response?.start ?? '', /^HTTP\/1\.1 401/);
+    assert.match(variant(c, 'replay').steps.at(-1)?.http?.response?.start ?? '', /^HTTP\/1\.1 403/);
+  }
+});
+
+test('wimse points a direct call at the use-waypoint label alone', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const [from, to] = variant(c, 'skip-gateway').steps[0]?.yamlLines ?? [0, -1];
+    assert.equal(from, to);
+    assert.match(c.yaml.text.split('\n')[from - 1] ?? '', /^ +istio\.io\/use-waypoint: /);
+  }
+});
+
+test('wimse requires Solo Enterprise for Istio, leaving supported versions to Solo', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const prereq = c.callouts.find(
+      (n) => n.kind === 'prereq' && n.text.includes('Solo can confirm supported versions'),
+    );
+    assert.ok(prereq);
+    assert.ok(prereq.text.includes('Solo Enterprise for Istio'), prereq.text);
+    assert.ok(!/\d/.test(prereq.text), prereq.text);
+    assert.ok(!/Istio\s+v?\d/.test(allText(c)));
+  }
+});
+
+test('wimse asks for HBONE to the gateway pods and workload claims in ztunnel, naming no Istio internals', () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const prereqs = c.callouts.filter((n) => n.kind === 'prereq').map((n) => n.text);
+    assert.ok(prereqs.some((t) => t.includes("send HBONE straight to the gateway's pods")));
+    const claims = prereqs.find((t) => t.includes('ENABLE_WORKLOAD_CLAIMS'));
+    assert.ok(claims);
+    assert.ok(claims.includes('ENABLE_WORKLOAD_CLAIMS environment variable to true on ztunnel'));
+    assert.ok(!claims.includes('Helm'), claims);
+    assert.ok(!allText(c).includes('networking.istio.io/tunnel'));
+  }
+});
+
+test('wimse YAML defines every resource its policies, routes and waypoint labels name', () => {
+  for (const stack of ALL_STACKS) {
+    const { text } = wimse.build(stack).yaml;
+    const defined = new Set(
+      text.split('\n---\n').map((doc) => {
+        const kind = /^kind: (\S+)$/m.exec(doc)?.[1];
+        const name =
+          /^metadata: \{name: ([\w-]+)/m.exec(doc)?.[1] ?? /^ {2}name: ([\w-]+)$/m.exec(doc)?.[1];
+        return `${kind}/${name}`;
+      }),
+    );
+    const refs = (re: RegExp, kind?: string) =>
+      [...text.matchAll(re)].map((m) => (kind ? `${kind}/${m[1]}` : `${m[1]}/${m[2]}`));
+    const named = [
+      ...refs(
+        /kind: (EnterpriseAgentgatewayParameters|Gateway|HTTPRoute|Service), name: ([\w-]+)/g,
+      ),
+      ...refs(/parentRefs:\n {2}- \{name: ([\w-]+)/g, 'Gateway'),
+      ...refs(/backendRefs:\n {4}- \{name: ([\w-]+)/g, 'Service'),
+      ...refs(/istio\.io\/use-waypoint: ([\w-]+)/g, 'Gateway'),
+    ];
+    assert.equal(named.length, 7, named.join(', '));
+    for (const ref of named) assert.ok(defined.has(ref), ref);
+  }
+});
+
+test("wimse forwards its own WIT, Agent B's WIT and the chain under a proof that hashes them", () => {
+  for (const stack of ALL_STACKS) {
+    const c = wimse.build(stack);
+    const steps = variant(c, 'main').steps;
+    const hop = steps.find((s) => s.from === 'gateway' && s.to === 'waypoint')?.http?.request;
+    assert.equal(header(hop, 'Workload-Identity-Token'), onWire(token(c, 'gateway-wit')));
+    assert.equal(
+      header(hop, 'X-Original-Workload-Identity-Token'),
+      onWire(token(c, 'agent-b-wit')),
+    );
+    assert.equal(header(hop, 'Workload-Proof-Token'), onWire(token(c, 'wpt')));
+    const chain = header(hop, 'X-Forwarded-Workload-Identity') ?? '';
+    assert.equal(chain, `${CAST.agentB.spiffe}, ${CAST.gateway.spiffe}`);
+    assert.equal(claim(c, 'wpt', 'iss'), claim(c, 'gateway-wit', 'sub'));
+    assert.match(String(claim(c, 'wpt', 'aud')), /^https:\/\/[^/]+$/);
+    assert.equal(claim(c, 'wpt', 'wth'), sha256(encodeJwt(token(c, 'gateway-wit'))));
+    assert.deepEqual(claim(c, 'wpt', 'oth'), {
+      'x-forwarded-workload-identity': sha256(chain),
+      'x-original-workload-identity-token': sha256(encodeJwt(token(c, 'agent-b-wit'))),
+    });
+
+    const delivered = steps.find((s) => s.to === 'log-archive')?.http?.request;
+    assert.equal(header(delivered, 'Workload-Proof-Token'), undefined);
+    assert.equal(header(delivered, 'Workload-Identity-Token'), undefined);
+    assert.equal(header(delivered, 'X-Forwarded-Workload-Identity'), chain);
+  }
+});
+
+test('wimse keeps to 8 steps and 3 sentences of narration a step', () => {
+  for (const stack of ALL_STACKS) {
+    for (const v of wimse.build(stack).variants) {
+      assert.ok(v.steps.length <= 8, `${v.id} has ${v.steps.length} steps`);
+      for (const s of v.steps) assert.ok(sentences(s.narration).length <= 3, s.narration);
     }
   }
 });
