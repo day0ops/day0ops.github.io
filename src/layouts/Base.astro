@@ -1,5 +1,6 @@
 ---
 import CookieBanner from '../components/CookieBanner.astro';
+import { isUnlisted } from '../config/site';
 import '../styles/global.css';
 
 interface Props {
@@ -22,6 +23,7 @@ const {
 
 const ogImageURL = new URL(ogImage, Astro.site).href;
 const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
+const unlisted = isUnlisted(Astro.url.pathname);
 ---
 
 <!doctype html>
@@ -31,6 +33,7 @@ const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
+    {unlisted && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={canonicalURL} />
 
     <!-- Open Graph -->
