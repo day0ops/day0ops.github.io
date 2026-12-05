@@ -227,6 +227,7 @@ async function checkOverview(page, where, stack) {
   }
   if (got.rows.length !== WHICH_FLOW_WHEN.length)
     fail(where, `flow guide has ${got.rows.length} rows`);
+  const none = `Not available with ${IDPS[stack.idp].name}`;
   for (const [i, row] of WHICH_FLOW_WHEN.entries()) {
     const shown = guideRefs(row, stack);
     for (const ref of row.chapters) {
@@ -234,6 +235,10 @@ async function checkOverview(page, where, stack) {
       if (ref.note && has !== shown.includes(ref)) {
         fail(where, `flow guide row ${i + 1} ${has ? 'shows' : 'lacks'} "(${ref.note})"`);
       }
+    }
+    const says = got.rows[i]?.includes(none);
+    if (says !== (shown.length === 0)) {
+      fail(where, `flow guide row ${i + 1} ${says ? 'says' : 'lacks'} "${none}"`);
     }
   }
   const query = `/agent-identity/?idp=${stack.idp}&cloud=${stack.cloud}`;
@@ -1000,6 +1005,51 @@ async function checkOverviewNav(browser, base) {
   await page.close();
 }
 
+/**
+ * Steps forward through `steps` with focus on the open config drawer's toggle. After each step
+ * focus stays there and the step's first highlighted line is in view; when its lines were in view
+ * already, the page did not move.
+ */
+async function stepFromConfig(page, where, steps) {
+  // Instant scrolling, so a scroll shows as soon as the step renders.
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  // A drawer control that does not scroll sideways, so the arrow steps.
+  await page.focus('#yaml-drawer .drawer-toggle');
+  const read = (first, last) =>
+    page.evaluate(
+      (first, last) => {
+        const line = (n) => document.querySelector(`#yaml-drawer .l[data-n="${n}"]`);
+        return {
+          y: scrollY,
+          vh: innerHeight,
+          bar: document.getElementById('topbar').getBoundingClientRect().bottom,
+          top: line(first)?.getBoundingClientRect().top,
+          bottom: line(last)?.getBoundingClientRect().bottom,
+          focused: document.activeElement?.matches('#yaml-drawer .drawer-toggle'),
+        };
+      },
+      first,
+      last,
+    );
+  for (const step of steps) {
+    const at = `${where}: ${step.title}`;
+    const [first, last] = step.yamlLines ?? [0, 0];
+    const before = await read(first, last);
+    // The drawer keeps 16px clear of the bar and the bottom edge, and scrolls only past that.
+    const shown = !first || (before.top >= before.bar + 16 && before.bottom <= before.vh - 16);
+    const view = await readView(page);
+    await page.keyboard.press('ArrowRight');
+    await waitForRender(page, at, view.render);
+    const after = await read(first, first);
+    if (shown && after.y !== before.y) fail(at, `the page scrolled from ${before.y} to ${after.y}`);
+    if (first && (after.top < after.bar || after.bottom > after.vh)) {
+      fail(at, `highlighted line ${first} is out of view at ${Math.round(after.top)}px`);
+    }
+    if (!after.focused) fail(at, 'focus left the config');
+  }
+  await page.emulateMediaFeatures([]);
+}
+
 /** Runs one interaction check; a thrown error (a missing element, say) is a failure. */
 async function attempt(where, check) {
   try {
@@ -1076,22 +1126,18 @@ async function checkInteractions(browser, base) {
     if (!focused) fail(where, 'See config did not move focus to the YAML');
   });
 
-  await attempt('stepping from the config keeps it in view', async (where) => {
-    // Instant scrolling, so a scroll shows as soon as the step renders.
-    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-    // A drawer control that does not scroll sideways, so the arrow steps.
-    await page.focus('#yaml-drawer .drawer-toggle');
-    const before = await readView(page);
-    const y = await page.evaluate(() => scrollY);
-    await page.keyboard.press('ArrowRight');
-    await waitForRender(page, where, before.render);
-    const after = await page.evaluate(() => {
-      const box = document.getElementById('yaml-drawer').getBoundingClientRect();
-      return { y: scrollY, shown: box.top < innerHeight && box.bottom > 0 };
-    });
-    if (after.y !== y) fail(where, `the page scrolled from ${y} to ${after.y}`);
-    if (!after.shown) fail(where, 'the config is out of view');
-    await page.emulateMediaFeatures([]);
+  await attempt('stepping from the config keeps it and its lines in view', async (where) => {
+    await stepFromConfig(page, where, steps.slice(3, 4));
+  });
+
+  await attempt('stepping from a long config shows the lines of each step', async (where) => {
+    // Connectors' YAML is long, and its highlighted lines jump far between steps.
+    const config = await openPage(browser, 'dark');
+    await load(config, `${base}?idp=okta&cloud=aws#connectors/1`, where, 'dark');
+    await config.click('#narration .see-config');
+    const connectors = CHAPTERS.find((c) => c.slug === 'connectors').build(DEFAULT_STACK);
+    await stepFromConfig(config, where, connectors.variants[0].steps.slice(1));
+    await config.close();
   });
 
   await attempt('arrow keys scroll a wide panel', async (where) => {

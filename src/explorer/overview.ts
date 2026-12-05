@@ -39,7 +39,11 @@ export const WHICH_FLOW_WHEN: FlowGuideRow[] = [
   {
     situation: 'SaaS with its own authorization server; IdP and SaaS both support ID-JAG',
     use: 'Cross App Access',
-    chapters: [{ slug: 'xaa' }],
+    // On Entra ID the chapter shows the on-behalf-of path instead, which the row above links.
+    chapters: [
+      { slug: 'xaa', idps: ['okta', 'ping'] },
+      { slug: 'xaa', note: 'not available with Keycloak yet', idps: ['keycloak'] },
+    ],
   },
   {
     situation: 'SaaS with its own OAuth; user consents once when the client connects',

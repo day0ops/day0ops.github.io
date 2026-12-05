@@ -161,6 +161,15 @@ export function setDrawerOpen(
 }
 
 /**
+ * Brings a new step's highlighted lines into view when the drawer is open, without moving focus.
+ * A step with no lines leaves the page where it is.
+ * @param el the `#yaml-drawer` card.
+ */
+export function revealDrawerStep(el: HTMLElement): void {
+  if (isDrawerOpen(el) && el.querySelector('.l.is-hl')) reveal(el);
+}
+
+/**
  * @param el the `#yaml-drawer` card.
  * @returns true when the drawer is open.
  */
