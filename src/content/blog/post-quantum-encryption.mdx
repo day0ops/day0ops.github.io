@@ -1,0 +1,122 @@
+---
+title: 'Post-Quantum Encryption: What It Is and Why the Clock Is Already Running'
+date: 2026-12-06
+description: 'Quantum computers will eventually break the maths behind most encryption on the internet. Here is what that means, what is already being done about it, and what you can do now.'
+tags: [post-quantum, cryptography, tls, security, service-mesh]
+severity: warn
+---
+
+import PqcDiagram from '../../components/PqcDiagram.astro';
+
+Most of the encryption that protects your bank, your messages and your company's internal traffic rests on maths that a large enough quantum computer could solve quickly. Such a computer does not exist yet. But the data being protected today may still matter when it does. That gap is why post-quantum cryptography (PQC) is no longer a research topic. It is a migration project, and the deadlines are being set now.
+
+This post explains the problem without assuming a background in cryptography, then gets into the details that engineers need to plan the move.
+
+## The lock problem, in plain words
+
+Think of encryption as a lock on a box. Today's public-key cryptography works like a lock whose key is hard to work out from the lock itself. Two parties can agree on a shared secret over an open network without ever sending that secret. Nearly every secure website, VPN and API relies on this trick.
+
+The trick depends on a maths problem that ordinary computers cannot solve in any useful time. A quantum computer running Shor's algorithm could solve it in hours or days rather than millions of years. It is not that keys get too short to guess. The problem itself stops being hard.
+
+Symmetric encryption, such as AES, is in much better shape. Quantum computers speed up guessing a key, but they do not break it. Doubling the key length is enough to keep it strong, and AES-256 is already in wide use.
+
+## Why "later" is a problem today
+
+Here is the part that makes the threat urgent. An attacker does not need a quantum computer today to cause harm. They can record encrypted traffic now, store it, and decrypt it once the technology exists. Security researchers call this **harvest now, decrypt later**.
+
+<PqcDiagram
+  scene="hndl"
+  caption="Harvest now, decrypt later: encrypted data captured today stays useful to an attacker until a quantum computer can open it."
+/>
+
+This matters most for information with a long shelf life: medical records, government and defence secrets, trade secrets, and the signing keys for software that will still be in use in a decade.
+
+Not every part of the internet is equally exposed. The two jobs of cryptography face different clocks:
+
+- **Keeping traffic secret** (key exchange) is exposed to harvest-now attacks, so the work is urgent.
+- **Proving identity** (signatures and certificates) can only be forged once a working quantum computer exists. Recorded traffic does not help an attacker forge a signature. The work is still needed, but its timing is different.
+
+## The answer: new maths that quantum computers struggle with
+
+The US standards body, NIST, ran a multi-year competition to choose replacements. In August 2024 it published the first three standards:
+
+- **ML-KEM** (FIPS 203) for key exchange, the replacement for the Diffie-Hellman family.
+- **ML-DSA** (FIPS 204) for digital signatures.
+- **SLH-DSA** (FIPS 205) for signatures, based on hash functions and designed as a conservative backup.
+
+In March 2025 NIST also selected **HQC** as a second key-exchange method built on different maths, as a backup in case ML-KEM is ever weakened. The HQC standard is still being written.
+
+NIST's transition report, IR 8547, was finalised in October 2026. Its schedule is:
+
+- Quantum-vulnerable public-key algorithms (RSA, elliptic-curve Diffie-Hellman and signatures) are **deprecated after 2030**, meaning they should no longer be used for new work.
+- They are **disallowed after 2035**.
+- Federal systems that handle high-value data are expected to use post-quantum key establishment by the end of 2030.
+
+NIST's own experience is that past cryptographic transitions took 10 to 20 years, which is why the planning starts now.
+
+## Hybrid: belt and braces during the transition
+
+Nobody wants to bet everything on new maths that is only a few years old. So the internet is moving to **hybrid** key exchange: the connection combines a classic method (X25519) with a post-quantum one (ML-KEM). An attacker has to break both. If the new method turns out to have a flaw, the classic one still protects the traffic. If a quantum computer appears, the new one still protects it.
+
+<PqcDiagram
+  scene="handshake"
+  caption="A hybrid TLS handshake: the client and server each send a classic and a post-quantum key share, and the session key comes from both."
+/>
+
+The IETF is standardising hybrid groups for TLS, the protocol behind HTTPS. The most common one, X25519MLKEM768, is already the default in several major browsers, operating systems and cryptography libraries. Cloudflare reports that about 29% of the human web traffic it sees was using post-quantum key exchange at the end of 2025. By April 2026 it was over 65%. These are Cloudflare's own measurements and they cover its network, so treat them as a signal, not a global census.
+
+## The catch: bigger keys and signatures
+
+Post-quantum algorithms need more room. Their public keys and signatures are much larger than the ones they replace, which affects the size of every handshake.
+
+<PqcDiagram
+  scene="sizes"
+  caption="Approximate raw sizes in bytes. Post-quantum values (orange) are several times larger than classic ones (blue). Signature sizes matter most for certificates."
+/>
+
+For key exchange the extra cost is small: a few kilobytes on the first request. For certificates it is harder. A typical HTTPS connection carries a chain of certificates, each with a signature, so the handshake grows by several kilobytes. Some middleboxes and older clients break when handshakes get larger, and that is one reason rollouts are gradual.
+
+Certificates are where the work is hardest. Google has said it will not put post-quantum X.509 certificates into the Chrome Root Store. Instead it plans to move to Merkle Tree Certificates, a different way of proving that a certificate is valid that keeps the data sent to the browser small. Its plan runs through 2027. Cloudflare has a similar roadmap, including post-quantum authentication to origin servers in 2026 and Merkle Tree Certificates for visitors in 2027.
+
+## Timeline at a glance
+
+| When     | What                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| Aug 2024 | NIST publishes ML-KEM, ML-DSA and SLH-DSA                                                                         |
+| Mar 2025 | NIST selects HQC as a backup key-exchange method                                                                  |
+| Oct 2026 | NIST IR 8547 finalised: deprecate after 2030, disallow after 2035                                                 |
+| Dec 2026 | Joint US statement on the security of some cryptography in use, plus a security advisory from NSA                 |
+| 2027     | Chrome's Merkle Tree Certificate phases begin; HQC standard expected                                              |
+| 2030     | Quantum-vulnerable key exchange deprecated; federal high-value systems expected on post-quantum key establishment |
+| 2035     | Quantum-vulnerable public-key crypto disallowed                                                                   |
+
+Dates come from NIST, the IETF, the browser vendors and Cloudflare. The December 2026 statement is the one I would re-check against the original text before relying on it.
+
+## What to do now
+
+You do not need to understand every bit of the maths to act. Engineering teams can start with a short list:
+
+1. **Inventory your cryptography.** Find every place you use RSA, elliptic-curve keys or certificates: load balancers, gateways, service-to-service traffic, VPNs, code-signing and backups. You cannot migrate what you have not listed.
+2. **Identify data with a long shelf life.** Start where a harvest-now attack would hurt most.
+3. **Turn on hybrid key exchange where your platform supports it.** Many cloud load balancers, CDNs and recent libraries already offer X25519MLKEM768. Check your versions: older OpenSSL releases, some Java versions and some Windows clients will not negotiate it.
+4. **Plan for crypto-agility.** Design so that algorithms are chosen by configuration, not hard-coded into applications. The platform layer, such as the load balancer, gateway or mesh, is the cheapest place to change algorithms for many services at once.
+5. **Measure the cost.** Larger handshakes change latency and can trip firewalls and proxies. Test with real clients before you enforce anything.
+6. **Track certificates separately.** Post-quantum signatures for certificates are on a slower track, so watch the standards work rather than expecting a switch-over.
+
+## Where this fits in service meshes
+
+Service meshes are a practical place to start because they terminate many connections in one place. Istio, for example, can now be configured to prefer or require X25519MLKEM768 on its proxies. Its own documentation calls that setting experimental and says it is necessary but not sufficient for compliance. Workload certificates in most meshes are still classic, so mesh-level key exchange is one layer of the job, not the whole job.
+
+Two recent posts from Solo.io cover this ground in more depth. I work at Solo.io, so treat them as the view of my employer:
+
+- [Agility is King for Post-Quantum Cryptography in 2027](http://solo.io/blog/agility-is-king-for-post-quantum-cryptography-in-2027) argues that teams should start the transition now, keep algorithms easy to change, and push that flexibility into the platform layer.
+- [Post-Quantum Cryptography in Istio: What Works Today and How to Enforce It](https://www.solo.io/blog/post-quantum-cryptography-istio-what-works-today-how-to-enforce) walks through what Istio supports now, what still does not work, and how to enforce hybrid key exchange.
+
+## Sources
+
+- NIST, FIPS 203, 204 and 205 (August 2024), and NIST IR 8547 (October 2026)
+- IETF, draft-ietf-tls-ecdhe-mlkem (hybrid key exchange for TLS) and draft-ietf-tls-mldsa (ML-DSA in TLS 1.3)
+- IETF, RFC 9881 (ML-DSA in X.509 certificates)
+- Cloudflare, post-quantum adoption data and roadmap
+- Google, plans for quantum-safe HTTPS and Merkle Tree Certificates
+- Istio documentation on post-quantum settings

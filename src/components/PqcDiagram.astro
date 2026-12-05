@@ -1,0 +1,270 @@
+---
+interface Props {
+  scene: 'hndl' | 'sizes' | 'handshake';
+  caption: string;
+}
+const { scene, caption } = Astro.props;
+---
+
+<figure class="pqc-figure">
+  <canvas class="pqc-canvas" data-pqc-scene={scene} role="img" aria-label={caption}></canvas>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<script>
+  type Palette = {
+    text: string;
+    body: string;
+    muted: string;
+    accent: string;
+    warn: string;
+    oops: string;
+    surface: string;
+    border: string;
+  };
+
+  const readPalette = (): Palette => {
+    const style = getComputedStyle(document.documentElement);
+    const v = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+    return {
+      text: v('--color-text-hi', '#0f172a'),
+      body: v('--color-text-body', '#475569'),
+      muted: v('--color-muted', '#64748b'),
+      accent: v('--color-primary', '#0284c7'),
+      warn: v('--color-warn', '#f59e0b'),
+      oops: v('--color-oops', '#f97316'),
+      surface: v('--color-surface', '#f8fafc'),
+      border: v('--color-border', '#e2e8f0'),
+    };
+  };
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Scene 1: harvest now, decrypt later
+  function drawHndl(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, c: Palette) {
+    const boxW = w * 0.22;
+    const boxH = h * 0.26;
+    const y = h * 0.34;
+    const xs = [w * 0.06, w * 0.39, w * 0.72];
+    const labels = [
+      ['You send data', 'encrypted today'],
+      ['Attacker stores', 'the captured traffic'],
+      ['Quantum computer', 'decrypts it later'],
+    ];
+    const progress = reduceMotion ? 1 : (t % 4) / 4;
+    const lit = progress > 0.9;
+
+    xs.forEach((x, i) => {
+      const hot = i === 2 && lit;
+      ctx.fillStyle = c.surface;
+      ctx.strokeStyle = hot ? c.oops : c.border;
+      ctx.lineWidth = hot ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxW, boxH, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.font = `600 ${Math.max(12, w / 46)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(labels[i][0], x + boxW / 2, y + boxH * 0.42);
+      ctx.fillStyle = c.body;
+      ctx.font = `${Math.max(11, w / 54)}px system-ui, sans-serif`;
+      ctx.fillText(labels[i][1], x + boxW / 2, y + boxH * 0.68);
+    });
+
+    // arrows
+    ctx.strokeStyle = c.muted;
+    ctx.lineWidth = 1.5;
+    [0, 1].forEach((i) => {
+      const x1 = xs[i] + boxW;
+      const x2 = xs[i + 1];
+      ctx.beginPath();
+      ctx.moveTo(x1 + 4, y + boxH / 2);
+      ctx.lineTo(x2 - 4, y + boxH / 2);
+      ctx.stroke();
+    });
+
+    // moving packet: travels left to right across both arrows
+    const px = w * 0.06 + boxW + 4 + progress * (w * 0.72 - (w * 0.06 + boxW + 4));
+    if (progress <= 0.9) {
+      ctx.fillStyle = c.accent;
+      ctx.beginPath();
+      ctx.arc(Math.min(px, w * 0.72 - 6), y + boxH / 2, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = c.muted;
+    ctx.font = `${Math.max(11, w / 56)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Nothing breaks today. The risk is what gets read later.', w / 2, h * 0.85);
+  }
+
+  // Scene 2: sizes of key material (raw bytes, approximate)
+  const SIZE_ROWS: [string, number, 'accent' | 'warn'][] = [
+    ['X25519 public key', 32, 'accent'],
+    ['ECDSA P-256 signature', 64, 'accent'],
+    ['ML-KEM-768 public key', 1184, 'warn'],
+    ['ML-KEM-768 ciphertext', 1088, 'warn'],
+    ['ML-DSA-65 public key', 1952, 'warn'],
+    ['ML-DSA-65 signature', 3309, 'warn'],
+  ];
+
+  function drawSizes(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, c: Palette) {
+    const grow = reduceMotion ? 1 : Math.min(1, t / 1.2);
+    const labelW = w * 0.36;
+    const barMax = w - labelW - w * 0.14;
+    const rowH = (h * 0.86) / SIZE_ROWS.length;
+    const fs = Math.max(11, w / 52);
+    SIZE_ROWS.forEach(([label, bytes, tone], i) => {
+      const y = h * 0.05 + i * rowH;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = c.text;
+      ctx.font = `${fs}px system-ui, sans-serif`;
+      ctx.fillText(label, labelW - 8, y + rowH * 0.62);
+      const len = Math.max(3, (bytes / 3309) * barMax * grow);
+      ctx.fillStyle = tone === 'warn' ? c.warn : c.accent;
+      ctx.beginPath();
+      ctx.roundRect(labelW, y + rowH * 0.22, len, rowH * 0.56, 4);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.body;
+      ctx.fillText(`${bytes.toLocaleString('en-US')} B`, labelW + len + 6, y + rowH * 0.62);
+    });
+  }
+
+  // Scene 3: hybrid key exchange, one step at a time
+  function drawHandshake(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    t: number,
+    c: Palette,
+  ) {
+    const cx = w * 0.18;
+    const sx = w * 0.82;
+    const top = h * 0.16;
+    const bottom = h * 0.84;
+    const fs = Math.max(11, w / 54);
+    const step = reduceMotion ? 3 : Math.floor((t % 6) / 1.5); // 0..3
+
+    ctx.textAlign = 'center';
+    ctx.font = `600 ${fs + 1}px system-ui, sans-serif`;
+    ctx.fillStyle = c.text;
+    ctx.fillText('Client', cx, top - h * 0.07);
+    ctx.fillText('Server', sx, top - h * 0.07);
+    ctx.strokeStyle = c.border;
+    ctx.lineWidth = 1.5;
+    [cx, sx].forEach((x) => {
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+      ctx.stroke();
+    });
+
+    const msgs: { from: 'c' | 's'; text: string }[] = [
+      { from: 'c', text: 'X25519 share + ML-KEM public key' },
+      { from: 's', text: 'X25519 share + ML-KEM ciphertext' },
+    ];
+    msgs.forEach((m, i) => {
+      if (step < i + 1) return;
+      const y = top + (bottom - top) * (0.3 + i * 0.3);
+      const x1 = m.from === 'c' ? cx : sx;
+      const x2 = m.from === 'c' ? sx : cx;
+      ctx.strokeStyle = c.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      const dir = x2 > x1 ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x2, y);
+      ctx.lineTo(x2 + dir * 10, y - 6);
+      ctx.lineTo(x2 + dir * 10, y + 6);
+      ctx.closePath();
+      ctx.fillStyle = c.accent;
+      ctx.fill();
+      ctx.fillStyle = c.body;
+      ctx.font = `${fs}px system-ui, sans-serif`;
+      ctx.fillText(m.text, (cx + sx) / 2, y - 10);
+    });
+
+    if (step >= 2) {
+      ctx.fillStyle = c.surface;
+      ctx.strokeStyle = c.warn;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.22, bottom - h * 0.12, w * 0.56, h * 0.13, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.font = `600 ${fs}px system-ui, sans-serif`;
+      ctx.fillText('Shared secret = both results combined', w / 2, bottom - h * 0.05);
+    }
+  }
+
+  const draws = {
+    hndl: drawHndl,
+    sizes: drawSizes,
+    handshake: drawHandshake,
+  } as const;
+
+  document.querySelectorAll<HTMLCanvasElement>('canvas[data-pqc-scene]').forEach((canvas) => {
+    const scene = canvas.dataset.pqcScene as keyof typeof draws;
+    const draw = draws[scene];
+    const ctx = canvas.getContext('2d');
+    if (!draw || !ctx) return;
+
+    let width = 0;
+    let height = 0;
+    let running = false;
+    const start = performance.now();
+
+    const paint = (now: number) => {
+      ctx.clearRect(0, 0, width, height);
+      draw(ctx, width, height, (now - start) / 1000, readPalette());
+    };
+
+    const loop = (now: number) => {
+      if (!running) return;
+      paint(now);
+      requestAnimationFrame(loop);
+    };
+
+    new ResizeObserver(() => {
+      const dpr = window.devicePixelRatio || 1;
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paint(performance.now());
+    }).observe(canvas);
+
+    // Animate only while the diagram is on screen, and only once at a time.
+    new IntersectionObserver((entries) => {
+      const visible = entries[0]?.isIntersecting ?? false;
+      const wasRunning = running;
+      running = visible && !reduceMotion;
+      if (running && !wasRunning) requestAnimationFrame(loop);
+    }).observe(canvas);
+  });
+</script>
+
+<style>
+  .pqc-figure {
+    margin: 2rem 0;
+  }
+  .pqc-canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 420px;
+  }
+  .pqc-figure figcaption {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-muted);
+    text-align: center;
+  }
+</style>
