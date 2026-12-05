@@ -36,6 +36,10 @@ Add a Markdown (`.md`) or MDX (`.mdx`) file under `src/content/blog/`. Use an ex
 
 Post tags populate the tag pages and determine related articles automatically.
 
+## Add an unlisted page
+
+Add an `.astro` page under `src/pages/` and list its path in `UNLISTED_PATHS` in `src/config/site.ts`. The page is still served at its URL, but it is left out of the sitemap and asks search engines not to index it.
+
 ## Deployment
 
 The GitHub Actions workflow builds and deploys pushes to `main` using GitHub Pages. In the repository's **Settings → Pages**, select **GitHub Actions** as the publishing source.

@@ -6,3 +6,18 @@ export const SITE = {
   ga4Id: 'G-XXXXXXXXXX', // Replace once Google Analytics account is set up
   adsId: 'AW-XXXXXXXXXX', // Replace once Google Ads account is set up
 } as const;
+
+/** Paths served normally but kept out of the sitemap and marked noindex for search engines. */
+const UNLISTED_PATHS: readonly string[] = ['/mcp-tool-modes/'];
+
+const withTrailingSlash = (path: string) => (path.endsWith('/') ? path : `${path}/`);
+
+/**
+ * Whether a page is listed in UNLISTED_PATHS. Entries match with or without a trailing slash.
+ * @param pathname URL pathname of the page, such as `/mcp-tool-modes/`.
+ * @returns True when the page should be noindex and left out of the sitemap.
+ */
+export function isUnlisted(pathname: string): boolean {
+  const path = withTrailingSlash(pathname);
+  return UNLISTED_PATHS.some((entry) => withTrailingSlash(entry) === path);
+}

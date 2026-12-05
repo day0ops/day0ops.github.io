@@ -1,5 +1,6 @@
 ---
 import CookieBanner from '../components/CookieBanner.astro';
+import { isUnlisted } from '../config/site';
 import '../styles/global.css';
 
 interface Props {
@@ -22,6 +23,7 @@ const {
 
 const ogImageURL = new URL(ogImage, Astro.site).href;
 const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
+const unlisted = isUnlisted(Astro.url.pathname);
 ---
 
 <!doctype html>
@@ -31,6 +33,7 @@ const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
+    {unlisted && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={canonicalURL} />
 
     <!-- Open Graph -->
@@ -64,15 +67,17 @@ const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
 
-    <!-- Theme init: apply saved theme before paint to avoid flash -->
+    <!-- Theme init: apply the saved or OS theme before paint to avoid flash -->
     <script is:inline>
       (function () {
-        var t = localStorage.getItem('day0ops-theme');
-        if (t) document.documentElement.setAttribute('data-theme', t);
+        var t =
+          localStorage.getItem('day0ops-theme') ||
+          (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
       })();
     </script>
   </head>
