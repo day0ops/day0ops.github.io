@@ -6,7 +6,13 @@ import type { Action, ChapterContent, Stack, Step, Variant, ViewState } from '..
 import { bindControls, updateControls } from './controls.ts';
 import { renderDiagram, revealDiagramStep, setDiagramStep } from './diagram.ts';
 import { byId } from './dom.ts';
-import { isDrawerOpen, renderDrawer, setDrawerOpen, setDrawerStep } from './drawer.ts';
+import {
+  isDrawerOpen,
+  renderDrawer,
+  revealDrawerStep,
+  setDrawerOpen,
+  setDrawerStep,
+} from './drawer.ts';
 import type { DrawerYaml } from './drawer.ts';
 import { renderInspector, renderTokensInPlay, setTokensFocus } from './inspector.ts';
 import type { InspectTarget } from './inspector.ts';
@@ -304,14 +310,19 @@ function revealInspector(): void {
 /**
  * In two columns, scrolls the page so the active row and the controls sit below the sticky
  * TopBar, and starts the step's narration and inspector at their top. The right column stays
- * in view on its own. Stepping from the config drawer leaves the page where it is, so the
- * drawer stays in view.
+ * in view on its own. Stepping from the config drawer instead keeps the page on the drawer and,
+ * in any layout, brings the step's highlighted lines into view.
  * @param smooth animate the page scroll.
  */
 function revealStep(smooth: boolean): void {
-  if (!twoColumns()) return;
-  detailColumn().scrollTop = 0;
-  if (document.activeElement?.closest('#yaml-drawer')) return;
+  const columns = twoColumns();
+  if (columns) detailColumn().scrollTop = 0;
+  const drawer = byId('yaml-drawer');
+  if (drawer.contains(document.activeElement)) {
+    revealDrawerStep(drawer);
+    return;
+  }
+  if (!columns) return;
   const row = byId('diagram').querySelector('g.row.is-active');
   if (!row) return;
   // Presentation zoom would scale the sticky top, but presentation mode sets it to 0.
