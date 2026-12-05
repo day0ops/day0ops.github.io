@@ -59,6 +59,13 @@ const searchPosts = allPosts.map((p) => ({
     flex-direction: column;
   }
 
+  /* Keep the sticky TopBar below the mobile-bar */
+  @media (max-width: 767px) {
+    .content-area :global(.topbar) {
+      top: 52px;
+    }
+  }
+
   /* Slot content grows to push footer to bottom */
   .content-main {
     flex: 1;
