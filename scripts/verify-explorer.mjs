@@ -227,6 +227,7 @@ async function checkOverview(page, where, stack) {
   }
   if (got.rows.length !== WHICH_FLOW_WHEN.length)
     fail(where, `flow guide has ${got.rows.length} rows`);
+  const none = `Not available with ${IDPS[stack.idp].name}`;
   for (const [i, row] of WHICH_FLOW_WHEN.entries()) {
     const shown = guideRefs(row, stack);
     for (const ref of row.chapters) {
@@ -234,6 +235,10 @@ async function checkOverview(page, where, stack) {
       if (ref.note && has !== shown.includes(ref)) {
         fail(where, `flow guide row ${i + 1} ${has ? 'shows' : 'lacks'} "(${ref.note})"`);
       }
+    }
+    const says = got.rows[i]?.includes(none);
+    if (says !== (shown.length === 0)) {
+      fail(where, `flow guide row ${i + 1} ${says ? 'says' : 'lacks'} "${none}"`);
     }
   }
   const query = `/agent-identity/?idp=${stack.idp}&cloud=${stack.cloud}`;

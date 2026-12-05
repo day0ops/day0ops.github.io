@@ -10,6 +10,7 @@ import {
 } from '../overview.ts';
 import type { CastLayoutName, CastNode, ChapterRef } from '../overview.ts';
 import type { Box } from '../cast-geometry.ts';
+import { IDPS } from '../stack.ts';
 import { GATEWAY_LANE } from '../types.ts';
 import type { Issuer, Stack } from '../types.ts';
 import { h, selectOnPlainClick, setChildren, svg } from './dom.ts';
@@ -273,8 +274,9 @@ function chapterRef(ref: ChapterRef, chapters: Chapters, onSelect: OnSelect): HT
 }
 
 function flowGuide(stack: Stack, chapters: Chapters, onSelect: OnSelect): HTMLTableElement {
-  const rows = WHICH_FLOW_WHEN.map((row) =>
-    h(
+  const rows = WHICH_FLOW_WHEN.map((row) => {
+    const refs = guideRefs(row, stack);
+    return h(
       'tr',
       {},
       h('th', { scope: 'row' }, row.situation),
@@ -282,14 +284,12 @@ function flowGuide(stack: Stack, chapters: Chapters, onSelect: OnSelect): HTMLTa
       h(
         'td',
         { 'data-label': 'Chapter' },
-        h(
-          'span',
-          { class: 'chaps' },
-          ...guideRefs(row, stack).map((ref) => chapterRef(ref, chapters, onSelect)),
-        ),
+        refs.length > 0
+          ? h('span', { class: 'chaps' }, ...refs.map((ref) => chapterRef(ref, chapters, onSelect)))
+          : `Not available with ${IDPS[stack.idp].name}`,
       ),
-    ),
-  );
+    );
+  });
   return h(
     'table',
     { class: 'flow-guide', 'aria-labelledby': 'guide-title' },

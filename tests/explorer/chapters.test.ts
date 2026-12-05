@@ -1902,6 +1902,25 @@ test('the guide sends IdP-trusting APIs to the IdP exchange variant, and Entra a
   }
 });
 
+test('the guide links Cross App Access where the IdP issues ID-JAGs, and marks it on Keycloak', () => {
+  const row = WHICH_FLOW_WHEN.find((r) => r.use === 'Cross App Access');
+  assert.ok(row);
+  const expected: Record<Stack['idp'], string[]> = {
+    okta: ['xaa'],
+    ping: ['xaa'],
+    keycloak: ['xaa (not available with Keycloak yet)'],
+    // On Entra the chapter shows the on-behalf-of path, which the IdP-trust row links.
+    entra: [],
+  };
+  for (const stack of ALL_STACKS) {
+    assert.deepEqual(
+      guideRefs(row, stack).map((ref) => (ref.note ? `${ref.slug} (${ref.note})` : ref.slug)),
+      expected[stack.idp],
+      `${stack.idp}/${stack.cloud}`,
+    );
+  }
+});
+
 test('every stack a guide variant shows for has that variant', () => {
   for (const row of WHICH_FLOW_WHEN) {
     for (const stack of ALL_STACKS) {
