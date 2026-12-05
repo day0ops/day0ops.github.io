@@ -33,7 +33,7 @@
   }
 }
 
-/* Explicit theme overrides (set by TopBar theme toggle) */
+/* Explicit theme overrides (data-theme, set in Base.astro and by ThemeToggle) */
 :root[data-theme='light'] {
   --color-bg: #ffffff;
   --color-surface: #f8fafc;

@@ -68,11 +68,13 @@ const pageTitle = title === 'day0ops' ? 'day0ops' : `${title} — day0ops`;
       rel="stylesheet"
     />
 
-    <!-- Theme init: apply saved theme before paint to avoid flash -->
+    <!-- Theme init: apply the saved or OS theme before paint to avoid flash -->
     <script is:inline>
       (function () {
-        var t = localStorage.getItem('day0ops-theme');
-        if (t) document.documentElement.setAttribute('data-theme', t);
+        var t =
+          localStorage.getItem('day0ops-theme') ||
+          (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
       })();
     </script>
   </head>
