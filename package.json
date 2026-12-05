@@ -10,7 +10,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "generate": "node scripts/generate-brand-assets.mjs",
-    "verify": "node scripts/verify-assets.mjs"
+    "verify": "node scripts/verify-assets.mjs",
+    "verify:explorer": "node scripts/verify-explorer.mjs",
+    "test": "node --test \"tests/**/*.test.ts\""
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

@@ -1,0 +1,250 @@
+---
+import Explorer from '../../layouts/Explorer.astro';
+import { CHAPTERS } from '../../explorer/chapters/index.ts';
+import { GLOSSARY } from '../../explorer/glossary.ts';
+import { CAST_EDGES, CAST_GROUPS, CAST_NODES, WHICH_FLOW_WHEN } from '../../explorer/overview.ts';
+import { CLOUDS, IDPS } from '../../explorer/stack.ts';
+import { validateChapters, validateOverview } from '../../explorer/validate.ts';
+import '../../explorer/explorer.css';
+
+const errors = [
+  ...validateChapters(CHAPTERS, GLOSSARY),
+  ...validateOverview({ WHICH_FLOW_WHEN, CAST_GROUPS, CAST_NODES, CAST_EDGES }),
+];
+if (errors.length > 0) throw new Error(errors.join('\n'));
+---
+
+<Explorer
+  title="Agent identity, end to end"
+  description="An interactive walkthrough of agent identity flows in agentgateway Enterprise."
+>
+  <div id="explorer" class="explorer">
+    <header class="page-head">
+      <div class="page-intro">
+        <p class="eyebrow">Interactive · agentgateway Enterprise 2026.12</p>
+        <h1>Agent identity, end to end</h1>
+        <p class="lede">
+          Joe Blogg's agent works through one incident. Step through each hop to see who calls whom,
+          which token travels, and what agentgateway does with it.
+        </p>
+      </div>
+      <div class="toolbar">
+        <div class="picker">
+          <label for="idp-picker">IdP</label>
+          <select id="idp-picker">
+            {Object.entries(IDPS).map(([id, idp]) => (
+              <option value={id}>{idp.name}</option>
+            ))}
+          </select>
+        </div>
+        <div class="picker">
+          <label for="cloud-picker">Models</label>
+          <select id="cloud-picker">
+            {Object.entries(CLOUDS).map(([id, cloud]) => (
+              <option value={id}>{cloud.name}</option>
+            ))}
+          </select>
+        </div>
+        <button
+          id="present-btn"
+          class="btn"
+          type="button"
+          aria-pressed="false"
+          title="Presentation mode (P, Esc to leave)"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="9" rx="1.5"></rect>
+            <path d="M8 11.5V14M5.5 14h5"></path>
+          </svg>
+          Present
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <nav id="rail" class="rail"></nav>
+
+      <section id="stage" class="stage">
+        <noscript>
+          <p class="noscript">This walkthrough needs JavaScript.</p>
+        </noscript>
+        <div id="overview" class="overview" hidden></div>
+
+        <div id="chapter-view" hidden>
+          <div class="chapter-main">
+            <div id="banner" class="banner" role="note" hidden>
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.2 14.6 13.5H1.4z"></path>
+                <path d="M8 6.4v3.3"></path>
+                <circle cx="8" cy="11.6" r="0.4"></circle>
+              </svg>
+              <p id="banner-text"></p>
+            </div>
+
+            <div class="chapter-head">
+              <div>
+                <p id="chapter-kicker" class="kicker"></p>
+                <h2 id="chapter-title"></h2>
+              </div>
+              <div id="chapter-chips" class="chips"></div>
+            </div>
+            <p class="when">
+              <b>When to use</b> <span id="chapter-when"></span>
+            </p>
+            <div
+              id="variant-switch"
+              class="variant-switch"
+              role="group"
+              aria-labelledby="variant-label"
+              hidden
+            ></div>
+
+            <div class="card diagram-card">
+              <div id="diagram"></div>
+              <div id="controls" class="controls">
+                <div class="progress" aria-hidden="true">
+                  <i class="progress-fill"></i>
+                </div>
+                <button type="button" class="btn" data-action="replay" title="Replay (R)">
+                  <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M3.2 8.6A4.9 4.9 0 1 0 4.6 4.4"></path>
+                    <path d="M4.3 1.8v2.9h2.9"></path>
+                  </svg>
+                  Replay
+                </button>
+                <button
+                  type="button"
+                  class="btn icon-only"
+                  data-action="prev"
+                  aria-label="Previous step"
+                  title="Previous step (←)"
+                >
+                  <svg class="icon solid" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M11.5 2.8v10.4L3 8z"></path>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="btn primary play"
+                  data-action="play"
+                  data-playing="false"
+                  title="Play or pause (Space)"
+                >
+                  <svg class="icon solid play-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4.5 2.8v10.4L13 8z"></path>
+                  </svg>
+                  <svg class="icon solid pause-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4 3h3v10H4zM9 3h3v10H9z"></path>
+                  </svg>
+                  <span class="play-label">Play</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn icon-only"
+                  data-action="next"
+                  aria-label="Next step"
+                  title="Next step (→)"
+                >
+                  <svg class="icon solid" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4.5 2.8v10.4L13 8z"></path>
+                  </svg>
+                </button>
+                <span class="count"></span>
+                <div class="speed" role="group" aria-label="Playback speed">
+                  <button type="button" data-speed="0.5" aria-pressed="false">
+                    0.5×
+                  </button>
+                  <button type="button" data-speed="1" aria-pressed="true">
+                    1×
+                  </button>
+                  <button type="button" data-speed="2" aria-pressed="false">
+                    2×
+                  </button>
+                </div>
+                <p class="keys" aria-hidden="true">
+                  <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Space</kbd> play · <kbd>R</kbd> replay ·
+                  <kbd>?</kbd> all keys
+                </p>
+              </div>
+            </div>
+
+            <div id="tokens-in-play" class="in-play" hidden></div>
+
+            <div class="detail">
+              <p id="step-status" class="sr-only" aria-live="polite"></p>
+              <div id="narration" class="card narration"></div>
+              <div id="inspector" class="card inspector" hidden></div>
+            </div>
+
+            <div id="callouts" class="callouts" hidden></div>
+          </div>
+
+          <div id="yaml-drawer" class="card drawer" hidden></div>
+        </div>
+
+        <footer class="chapter-foot">
+          <div id="sources" class="sources" hidden></div>
+          <p class="stamp">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 1.5 13.5 3.8V8c0 3-2.3 5.4-5.5 6.5C4.8 13.4 2.5 11 2.5 8V3.8z"></path>
+              <path d="M5.6 8.1 7.3 9.8 10.5 6.4"></path>
+            </svg>
+            Verified against agentgateway Enterprise 2026.12
+          </p>
+        </footer>
+      </section>
+    </div>
+
+    <dialog id="shortcuts" class="shortcuts" aria-labelledby="shortcuts-title">
+      <div class="shortcuts-inner">
+        <div class="shortcuts-head">
+          <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+          <button type="button" class="btn icon-only" data-close aria-label="Close">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8"></path>
+            </svg>
+          </button>
+        </div>
+        <dl>
+          <dt>
+            <kbd>←</kbd> <kbd>→</kbd>
+          </dt>
+          <dd>Previous or next step</dd>
+          <dt>
+            <kbd>Space</kbd>
+          </dt>
+          <dd>Play or pause</dd>
+          <dt>
+            <kbd>R</kbd>
+          </dt>
+          <dd>Replay the chapter</dd>
+          <dt>
+            <kbd>[</kbd> <kbd>]</kbd>
+          </dt>
+          <dd>Previous or next chapter</dd>
+          <dt>
+            <kbd>C</kbd>
+          </dt>
+          <dd>Show or hide the config</dd>
+          <dt>
+            <kbd>P</kbd>
+          </dt>
+          <dd>Presentation mode</dd>
+          <dt>
+            <kbd>Esc</kbd>
+          </dt>
+          <dd>Leave presentation mode</dd>
+          <dt>
+            <kbd>?</kbd>
+          </dt>
+          <dd>This list</dd>
+        </dl>
+      </div>
+    </dialog>
+  </div>
+</Explorer>
+
+<script>
+  import { start } from '../../explorer/client/main.ts';
+  start();
+</script>

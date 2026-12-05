@@ -4,7 +4,7 @@ import SideNav from '../components/SideNav.astro';
 import TopBar from '../components/TopBar.astro';
 import Footer from '../components/Footer.astro';
 import SearchModal from '../components/SearchModal.astro';
-import { getCollection } from 'astro:content';
+import { getSearchPosts } from '../lib/search-posts.ts';
 
 interface Props {
   title: string;
@@ -17,16 +17,7 @@ interface Props {
 const { title, description, ogType = 'website', tags = [], structuredData } = Astro.props;
 const currentPath = Astro.url.pathname;
 
-const allPosts = (await getCollection('blog', (p) => !p.data.draft)).sort(
-  (a, b) => b.data.date.valueOf() - a.data.date.valueOf(),
-);
-
-const searchPosts = allPosts.map((p) => ({
-  title: p.data.title,
-  href: `/blog/${p.id}/`,
-  date: p.data.date.toLocaleDateString('en-NZ', { month: 'short', year: 'numeric' }),
-  tags: p.data.tags ?? [],
-}));
+const searchPosts = await getSearchPosts();
 ---
 
 <Base {title} {description} {ogType} {structuredData}>
