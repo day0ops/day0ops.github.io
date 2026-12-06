@@ -12,6 +12,7 @@ const TABLET = { width: 1000, height: 800 };
 const NARROW_DESKTOP = { width: 1150, height: 800 };
 const MIN_NARROW_MEASURE = 480;
 const PHONE = { width: 390, height: 844 };
+const MIN_LOGO_GAP = 6;
 
 const failures = [];
 const fail = (where, message) => failures.push(`${where}: ${message}`);
@@ -215,6 +216,15 @@ async function checkLanding(browser, base, theme) {
   if (!phoneTitle) fail(where, 'no .post-item-title found');
   else if (phoneTitle.bottom >= 400) {
     fail(where, `first title ends at ${phoneTitle.bottom}px, expected < 400`);
+  }
+  const logo = await rect(page, '.mobile-bar .wordmark svg');
+  const wordmark = await rect(page, '.mobile-bar .wordmark-text');
+  if (!logo || !wordmark) fail(where, 'no mobile bar logo or wordmark found');
+  else if (wordmark.left - logo.right < MIN_LOGO_GAP) {
+    fail(
+      where,
+      `mobile wordmark is ${wordmark.left - logo.right}px from the logo, expected >= ${MIN_LOGO_GAP}`,
+    );
   }
   await noSidewaysScroll(page, where);
   await fillWithLongWord(page, ['.post-item-title a', '.post-meta a', '.post-item-desc']);
