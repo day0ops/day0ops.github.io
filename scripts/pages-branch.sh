@@ -9,14 +9,14 @@
 #       Deletes gh-pages/pr-preview/<token>. Does nothing if it is already gone.
 #
 # Run from the root of a git checkout whose "origin" is the repository. Needs push access.
+# Each attempt re-fetches gh-pages and re-applies the change, so a push that loses a race
+# with another run (non-fast-forward) is retried on top of the new history.
 set -euo pipefail
 
 action="${1:-}"
 arg1="${2:-}"
 arg2="${3:-}"
 remote="$(git remote get-url origin)"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 
 # In CI, pass the workflow token as an HTTP header through the environment. This keeps
 # it out of the remote URL and the command line. Locally, GITHUB_TOKEN is unset and git uses its own auth.
@@ -26,37 +26,14 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
   export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
 fi
 
-if git ls-remote --exit-code --heads "$remote" gh-pages >/dev/null 2>&1; then
-  git clone -q --depth 1 --branch gh-pages --single-branch "$remote" "$work"
-else
-  git init -q -b gh-pages "$work"
-  git -C "$work" remote add origin "$remote"
-fi
-git -C "$work" config user.name "github-actions[bot]"
-git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
 case "$action" in
   publish)
-    dist="$arg1"
-    test -f "$dist/index.html" || { echo "no index.html in $dist" >&2; exit 1; }
-    rsync -a --delete --exclude='/.git/' --exclude='/pr-preview/' "$dist/" "$work/"
-    touch "$work/.nojekyll"
-    message="Publish site from ${GITHUB_SHA:-local}"
+    test -f "$arg1/index.html" || { echo "no index.html in $arg1" >&2; exit 1; }
     ;;
   add-preview)
-    stage="$arg1"
-    token="$arg2"
-    test -f "$stage/pr-preview/$token/index.html" || { echo "no preview at $stage/pr-preview/$token" >&2; exit 1; }
-    mkdir -p "$work/pr-preview"
-    rm -rf "$work/pr-preview/$token"
-    cp -R "$stage/pr-preview/$token" "$work/pr-preview/$token"
-    touch "$work/.nojekyll"
-    message="Preview $token"
+    test -f "$arg1/pr-preview/$arg2/index.html" || { echo "no preview at $arg1/pr-preview/$arg2" >&2; exit 1; }
     ;;
   remove-preview)
-    token="$arg1"
-    rm -rf "$work/pr-preview/$token"
-    message="Remove preview $token"
     ;;
   *)
     echo "usage: pages-branch.sh <publish|add-preview|remove-preview> ..." >&2
@@ -64,11 +41,61 @@ case "$action" in
     ;;
 esac
 
-git -C "$work" add -A
-if git -C "$work" diff --cached --quiet; then
-  echo "gh-pages: no changes"
-  exit 0
-fi
-git -C "$work" -c commit.gpgsign=false commit -q -m "$message"
-git -C "$work" push -q origin HEAD:gh-pages
-echo "gh-pages: pushed ($message)"
+# One attempt: fetch the current gh-pages (or start one), apply the change, push.
+# Returns 0 when done, non-zero when the push was rejected and a retry is worth trying.
+attempt() {
+  local work message
+  work="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" RETURN
+
+  if git ls-remote --exit-code --heads "$remote" gh-pages >/dev/null 2>&1; then
+    git clone -q --depth 1 --branch gh-pages --single-branch "$remote" "$work" || return 1
+  else
+    git init -q -b gh-pages "$work" || return 1
+    git -C "$work" remote add origin "$remote" || return 1
+  fi
+  git -C "$work" config user.name "github-actions[bot]"
+  git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+  case "$action" in
+    publish)
+      rsync -a --delete --exclude='/.git/' --exclude='/pr-preview/' "$arg1/" "$work/" || return 1
+      touch "$work/.nojekyll"
+      message="Publish site from ${GITHUB_SHA:-local}"
+      ;;
+    add-preview)
+      mkdir -p "$work/pr-preview" || return 1
+      rm -rf "$work/pr-preview/$arg2"
+      cp -R "$arg1/pr-preview/$arg2" "$work/pr-preview/$arg2" || return 1
+      touch "$work/.nojekyll"
+      message="Preview $arg2"
+      ;;
+    remove-preview)
+      rm -rf "$work/pr-preview/$arg1"
+      message="Remove preview $arg1"
+      ;;
+  esac
+
+  git -C "$work" add -A || return 1
+  if git -C "$work" diff --cached --quiet; then
+    echo "gh-pages: no changes"
+    return 0
+  fi
+  git -C "$work" -c commit.gpgsign=false commit -q -m "$message" || return 1
+  if git -C "$work" push -q origin HEAD:gh-pages; then
+    echo "gh-pages: pushed ($message)"
+    return 0
+  fi
+  echo "gh-pages: push rejected, will retry" >&2
+  return 1
+}
+
+for try in 1 2 3; do
+  if attempt; then
+    exit 0
+  fi
+  sleep $((try * 3))
+done
+echo "gh-pages: push failed after 3 attempts" >&2
+exit 1
