@@ -1,0 +1,624 @@
+<!DOCTYPE html><html lang="en"><head><meta name="robots" content="noindex, nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kubernetes Gateway API: The Standard That Finally Makes Sense — day0ops</title><meta name="description" content="The Ingress API is frozen. Gateway API is its successor. Here's the history, the architecture, and why you should adopt it now."><link rel="canonical" href="https://day0ops.com/blog/kubernetes-gateway-api/"><!-- Open Graph --><meta property="og:title" content="Kubernetes Gateway API: The Standard That Finally Makes Sense"><meta property="og:description" content="The Ingress API is frozen. Gateway API is its successor. Here's the history, the architecture, and why you should adopt it now."><meta property="og:image" content="https://day0ops.com/og-image.png"><meta property="og:url" content="https://day0ops.com/blog/kubernetes-gateway-api/"><meta property="og:type" content="article"><!-- Twitter / X --><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Kubernetes Gateway API: The Standard That Finally Makes Sense"><meta name="twitter:description" content="The Ingress API is frozen. Gateway API is its successor. Here's the history, the architecture, and why you should adopt it now."><meta name="twitter:image" content="https://day0ops.com/og-image.png"><!-- Favicon --><link rel="icon" type="image/svg+xml" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/favicon-32x32.png"><link rel="shortcut icon" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/favicon.ico"><link rel="apple-touch-icon" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/apple-touch-icon.png"><!-- RSS --><link rel="alternate" type="application/rss+xml" title="day0ops" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/rss.xml"><!-- Structured Data --><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Kubernetes Gateway API: The Standard That Finally Makes Sense","description":"The Ingress API is frozen. Gateway API is its successor. Here's the history, the architecture, and why you should adopt it now.","datePublished":"2026-03-25T00:00:00.000Z","dateModified":"2026-03-25T00:00:00.000Z","author":{"@type":"Person","name":"day0ops","url":"https://day0ops.github.io"},"publisher":{"@type":"Organization","name":"day0ops","url":"https://day0ops.github.io","logo":{"@type":"ImageObject","url":"https://day0ops.github.io/favicon-32x32.png"}},"image":"https://day0ops.github.io/og-image.png","url":"https://day0ops.github.io/blog/kubernetes-gateway-api/","mainEntityOfPage":{"@type":"WebPage","@id":"https://day0ops.github.io/blog/kubernetes-gateway-api/"}}</script><!-- Fonts --><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><!-- Theme init: apply the saved or OS theme before paint to avoid flash --><script>
+      (function () {
+        var t =
+          localStorage.getItem('day0ops-theme') ||
+          (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script><link rel="stylesheet" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/_astro/_..CYjkDNdO.css"><link rel="stylesheet" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/_astro/TopBar.CxMeNx0Y.css"><link rel="stylesheet" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/_astro/BlogPost.Bd4l48cH.css"><style>.search-overlay[data-astro-cid-etsyzymg]{z-index:500;backdrop-filter:blur(4px);background:#080f1fbf;justify-content:center;align-items:flex-start;padding-top:10vh;display:flex;position:fixed;inset:0}.search-overlay[data-astro-cid-etsyzymg][hidden]{display:none}.search-backdrop[data-astro-cid-etsyzymg]{position:absolute;inset:0}.search-panel[data-astro-cid-etsyzymg]{background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;width:100%;max-width:560px;margin:0 1rem;position:relative;overflow:hidden;box-shadow:0 24px 64px #00000080}.search-input-wrap[data-astro-cid-etsyzymg]{border-bottom:1px solid var(--color-border);align-items:center;gap:.625rem;padding:.75rem 1rem;display:flex}.search-icon[data-astro-cid-etsyzymg]{color:var(--color-muted);flex-shrink:0}.search-input[data-astro-cid-etsyzymg]{min-width:0;color:var(--color-text-hi);caret-color:var(--color-primary);background:0 0;border:none;outline:none;flex:1;font-family:inherit;font-size:.9375rem}.search-input[data-astro-cid-etsyzymg]::placeholder{color:var(--color-muted)}.search-esc-hint[data-astro-cid-etsyzymg]{color:var(--color-muted);border:1px solid var(--color-border);opacity:.7;border-radius:3px;padding:1px 5px;font-family:Geist Mono,monospace;font-size:10px}.search-results[data-astro-cid-etsyzymg]{max-height:360px;overflow-y:auto}.search-results[data-astro-cid-etsyzymg] .search-hint{color:var(--color-muted);text-align:center;overflow-wrap:anywhere;padding:1.25rem 1rem;font-size:.875rem}.search-results[data-astro-cid-etsyzymg] .search-result-item{overflow-wrap:anywhere;border-bottom:1px solid var(--color-border);flex-direction:column;gap:2px;padding:.625rem 1rem;text-decoration:none;transition:background .1s;display:flex}.search-results[data-astro-cid-etsyzymg] .search-result-item:last-child{border-bottom:none}.search-results[data-astro-cid-etsyzymg] .search-result-item:hover,.search-results[data-astro-cid-etsyzymg] .search-result-item:focus-visible{background:var(--color-bg);text-decoration:none}.search-results[data-astro-cid-etsyzymg] .sr-title{color:var(--color-text-hi);font-size:.875rem;font-weight:500}.search-results[data-astro-cid-etsyzymg] .sr-meta{color:var(--color-muted);font-family:Geist Mono,monospace;font-size:.75rem}
+</style></head><body><a href="#content-area" class="skip-link">Skip to content</a><div class="site-shell" data-astro-cid-tldeq5d5><!-- Mobile top bar (visible < 768px) --><div class="mobile-bar" role="banner" data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/" class="wordmark" aria-label="day0ops home" data-astro-cid-xw4n4aza><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="13" fill="#1e293b"></rect><circle data-role="pulse-ring" cx="48" cy="16" r="10" fill="none" stroke="#fb923c" stroke-width="1.5" opacity="0.35"></circle><circle data-role="pulse-ring" cx="48" cy="16" r="13" fill="none" stroke="#fb923c" stroke-width="1" opacity="0.15"></circle><circle cx="16" cy="16" r="5.5" fill="#38bdf8" opacity="0.65"></circle><circle cx="16" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="32" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="16" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="48" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="16" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="32" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="16" r="5.5" fill="#fb923c" opacity="1"></circle></svg><span class="wordmark-text" data-astro-cid-xw4n4aza><span class="day0" data-astro-cid-xw4n4aza>day0</span><span class="ops" data-astro-cid-xw4n4aza>ops</span></span></a><button class="hamburger" id="nav-hamburger" aria-label="Open navigation" aria-expanded="false" aria-controls="sidenav" data-astro-cid-xw4n4aza><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5z" data-astro-cid-xw4n4aza></path></svg></button></div><!-- Mobile drawer backdrop --><div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true" data-astro-cid-xw4n4aza></div><!-- Desktop sidebar + mobile drawer (shared) --><nav class="sidenav" id="sidenav" aria-label="Site navigation" data-astro-cid-xw4n4aza><!-- Mark + wordmark (desktop only) --><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/" class="sidenav-brand" aria-label="day0ops home" data-astro-cid-xw4n4aza><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="13" fill="#1e293b"></rect><circle data-role="pulse-ring" cx="48" cy="16" r="10" fill="none" stroke="#fb923c" stroke-width="1.5" opacity="0.35"></circle><circle data-role="pulse-ring" cx="48" cy="16" r="13" fill="none" stroke="#fb923c" stroke-width="1" opacity="0.15"></circle><circle cx="16" cy="16" r="5.5" fill="#38bdf8" opacity="0.65"></circle><circle cx="16" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="32" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="16" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="48" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="16" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="32" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="16" r="5.5" fill="#fb923c" opacity="1"></circle></svg><span class="sidenav-wordmark" data-astro-cid-xw4n4aza><span class="day0" data-astro-cid-xw4n4aza>day0</span><span class="ops" data-astro-cid-xw4n4aza>ops</span></span></a><!-- Nav links --><ul class="sidenav-links" role="list" data-astro-cid-xw4n4aza><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/" class="sidenav-link" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.707 1.5a1 1 0 0 0-1.414 0L.646 8.146a.5.5 0 0 0 .708.708L2 8.207V13.5A1.5 1.5 0 0 0 3.5 15h9a1.5 1.5 0 0 0 1.5-1.5V8.207l.646.647a.5.5 0 0 0 .708-.708L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.707 1.5ZM13 7.207V13.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V7.207l5-5 5 5Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Home</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/about/" class="sidenav-link" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm2-3a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm4 8c0 1-1 1-1 1H3s-1 0-1-1 1-4 6-4 6 3 6 4Zm-1-.004c-.001-.246-.154-.986-.832-1.664C11.516 10.68 10.029 10 8 10c-2.029 0-3.516.68-4.168 1.332-.678.678-.83 1.418-.832 1.664h10Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>About</span></a></li><!-- Tags (collapsible) --><li class="sidenav-tags-item" data-astro-cid-xw4n4aza><button class="sidenav-link sidenav-tags-toggle" id="tags-toggle" aria-expanded="false" aria-controls="tags-list" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path d="M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Tags</span><span class="sidenav-chevron" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z" data-astro-cid-xw4n4aza></path></svg></span></button><ul class="tags-list" id="tags-list" role="list" hidden data-astro-cid-xw4n4aza><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/gateway-api/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>gateway-api</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/ingress/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>ingress</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/istio/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>istio</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/kubernetes/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>kubernetes</span><span class="tag-count" data-astro-cid-xw4n4aza>2</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/meta/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>meta</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/networking/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>networking</span><span class="tag-count" data-astro-cid-xw4n4aza>2</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/service-mesh/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>service-mesh</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li></ul></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/rss.xml" class="sidenav-link" aria-label="RSS feed" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path d="M2 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2zm1.5 2.5c5.523 0 10 4.477 10 10a1 1 0 1 1-2 0 8 8 0 0 0-8-8 1 1 0 0 1 0-2zm0 4a6 6 0 0 1 6 6 1 1 0 1 1-2 0 4 4 0 0 0-4-4 1 1 0 0 1 0-2zm.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>RSS</span></a></li><!-- Divider --><li class="sidenav-divider" aria-hidden="true" data-astro-cid-xw4n4aza></li><!-- Categories --><li class="sidenav-section-label" data-astro-cid-xw4n4aza><span class="sidenav-label" data-astro-cid-xw4n4aza>Categories</span></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/categories/cloud-native/" class="sidenav-link sidenav-link--category sidenav-link--primary" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 2a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4.414a1 1 0 0 0-.707.293L.854 15.146A.5.5 0 0 1 0 14.793V2z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Cloud Native</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/categories/ai-engineering/" class="sidenav-link sidenav-link--category sidenav-link--oops" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 12.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5ZM3 8.062C3 6.76 4.235 5.765 5.53 5.886a26.58 26.58 0 0 0 4.94 0C11.765 5.765 13 6.76 13 8.062v1.157a.933.933 0 0 1-.765.935c-.845.147-2.34.346-4.235.346-1.895 0-3.39-.2-4.235-.346A.933.933 0 0 1 3 9.219V8.062Zm4.542-.827a.25.25 0 0 0-.217.068l-.92.9a24.767 24.767 0 0 1-1.396-.129c-.01 0-.1.01-.1.1v.996a.25.25 0 0 0 .25.25l3.5-.001a.25.25 0 0 0 .25-.25V8.2c0-.09-.09-.1-.1-.1a24.77 24.77 0 0 1-1.396.129l-.92-.9a.25.25 0 0 0-.18-.068h-.01Z"/><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1ZM.5 8a7.5 7.5 0 1 1 15 0 7.5 7.5 0 0 1-15 0Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>AI Engineering</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/categories/software-engineering/" class="sidenav-link sidenav-link--category sidenav-link--warn" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.478 1.647a.5.5 0 1 0-.956-.294l-4 13a.5.5 0 0 0 .956.294l4-13zM4.854 4.146a.5.5 0 0 1 0 .708L1.707 8l3.147 3.146a.5.5 0 0 1-.708.708l-3.5-3.5a.5.5 0 0 1 0-.708l3.5-3.5a.5.5 0 0 1 .708 0zm6.292 0a.5.5 0 0 0 0 .708L14.293 8l-3.147 3.146a.5.5 0 0 0 .708.708l3.5-3.5a.5.5 0 0 0 0-.708l-3.5-3.5a.5.5 0 0 0-.708 0z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Software Engineering</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/categories/tinkering/" class="sidenav-link sidenav-link--category sidenav-link--success" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 0L0 1l2.2 3.081a1 1 0 0 0 .815.419h.07a1 1 0 0 1 .708.293l2.675 2.675-2.617 2.654A3.003 3.003 0 0 0 0 13a3 3 0 1 0 5.878-.851l2.654-2.617.968.968-.305.914a1 1 0 0 0 .242 1.023l3.27 3.27a.997.997 0 0 0 1.414 0l1.586-1.586a.997.997 0 0 0 0-1.414l-3.27-3.27a1 1 0 0 0-1.023-.242L10.5 9.5l-.96-.96 2.68-2.643A3.005 3.005 0 0 0 16 3c0-.269-.035-.53-.102-.777l-2.14 2.141L12 4l-.364-1.757L13.777.102a3 3 0 0 0-3.675 3.68L7.462 6.46 4.793 3.793a1 1 0 0 1-.293-.707v-.071a1 1 0 0 0-.419-.814L1 0Zm9.646 10.646a.5.5 0 0 1 .708 0l2.914 2.915a.5.5 0 0 1-.707.707l-2.915-2.914a.5.5 0 0 1 0-.708ZM3 11l.471.242.529.026.287.445.445.287.026.529L5 13l-.242.471-.026.529-.445.287-.287.445-.529.026L3 15l-.471-.242L2 14.732l-.287-.445L1.268 14l-.026-.529L1 13l.242-.471.026-.529.445-.287.287-.445.529-.026L3 11Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Tinkering</span></a></li></ul><div class="sidenav-powered" aria-hidden="true" data-astro-cid-xw4n4aza><span class="powered-label" data-astro-cid-xw4n4aza>Powered by</span><div class="powered-tags" data-astro-cid-xw4n4aza><span class="powered-tag" data-astro-cid-xw4n4aza>Astro</span><span class="powered-tag" data-astro-cid-xw4n4aza>Cloudflare</span><span class="powered-tag" data-astro-cid-xw4n4aza>GitHub</span></div></div><!-- Collapse toggle (desktop only) --><button class="sidenav-collapse" id="sidenav-collapse" aria-label="Collapse navigation" data-astro-cid-xw4n4aza><span class="collapse-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M11.354 1.646a.5.5 0 0 1 0 .708L5.707 8l5.647 5.646a.5.5 0 0 1-.708.708l-6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 .708 0z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label collapse-label" data-astro-cid-xw4n4aza>Collapse</span></button></nav><!-- Mobile drawer close button inside drawer --><button class="drawer-close" id="drawer-close" aria-label="Close navigation" hidden data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-xw4n4aza><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" data-astro-cid-xw4n4aza></path></svg></button><script>
+  (function () {
+    var KEY = 'day0ops-nav-collapsed';
+    var nav = document.getElementById('sidenav');
+    var collapseBtn = document.getElementById('sidenav-collapse');
+    var hamburger = document.getElementById('nav-hamburger');
+    var backdrop = document.getElementById('drawer-backdrop');
+    var drawerClose = document.getElementById('drawer-close');
+    var tagsToggle = document.getElementById('tags-toggle');
+    var tagsList = document.getElementById('tags-list');
+
+    // ── Desktop collapse ────────────────────────────────
+    function setCollapsed(collapsed) {
+      nav.classList.toggle('collapsed', collapsed);
+      if (collapseBtn) {
+        collapseBtn.setAttribute(
+          'aria-label',
+          collapsed ? 'Expand navigation' : 'Collapse navigation',
+        );
+      }
+      localStorage.setItem(KEY, collapsed ? '1' : '0');
+    }
+
+    if (collapseBtn) {
+      if (localStorage.getItem(KEY) === '1') setCollapsed(true);
+      collapseBtn.addEventListener('click', function () {
+        setCollapsed(!nav.classList.contains('collapsed'));
+      });
+    }
+
+    // ── Mobile drawer ───────────────────────────────────
+    function getFocusable() {
+      return Array.from(
+        nav.querySelectorAll(
+          'a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    }
+    function trapFocus(e) {
+      var els = getFocusable();
+      if (!els.length) return;
+      var first = els[0],
+        last = els[els.length - 1];
+      if (e.key === 'Tab') {
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    function openDrawer() {
+      nav.classList.add('drawer-open');
+      backdrop.classList.add('open');
+      hamburger.setAttribute('aria-expanded', 'true');
+      hamburger.setAttribute('aria-label', 'Close navigation');
+      if (drawerClose) drawerClose.hidden = false;
+      var firstEl = getFocusable()[0];
+      if (firstEl) firstEl.focus();
+      nav.addEventListener('keydown', trapFocus);
+    }
+    function closeDrawer() {
+      nav.classList.remove('drawer-open');
+      backdrop.classList.remove('open');
+      hamburger.setAttribute('aria-expanded', 'false');
+      hamburger.setAttribute('aria-label', 'Open navigation');
+      if (drawerClose) drawerClose.hidden = true;
+      nav.removeEventListener('keydown', trapFocus);
+      hamburger.focus();
+    }
+
+    if (hamburger) {
+      hamburger.addEventListener('click', function () {
+        nav.classList.contains('drawer-open') ? closeDrawer() : openDrawer();
+      });
+    }
+    if (backdrop) backdrop.addEventListener('click', closeDrawer);
+    if (drawerClose) drawerClose.addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeDrawer();
+    });
+
+    // Close drawer when a nav link is tapped (mobile)
+    nav.querySelectorAll('a').forEach(function (link) {
+      link.addEventListener('click', function () {
+        if (nav.classList.contains('drawer-open')) closeDrawer();
+      });
+    });
+
+    // ── Tags toggle ─────────────────────────────────────
+    if (tagsToggle && tagsList) {
+      tagsToggle.addEventListener('click', function () {
+        var expanded = tagsToggle.getAttribute('aria-expanded') === 'true';
+        tagsToggle.setAttribute('aria-expanded', String(!expanded));
+        tagsList.hidden = expanded;
+      });
+    }
+  })();
+</script><div class="content-area" id="content-area" data-astro-cid-tldeq5d5><div class="topbar" id="topbar" data-astro-cid-nazmfhjt><button class="search-pill" id="topbar-search" aria-label="Search posts" data-astro-cid-nazmfhjt><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-nazmfhjt><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" data-astro-cid-nazmfhjt></path></svg><span class="search-pill-text" data-astro-cid-nazmfhjt>Search posts…</span><kbd data-astro-cid-nazmfhjt>⌘K</kbd></button><button class="theme-btn" id="theme-btn" aria-label="Switch to light theme" data-astro-cid-l6lhmie6><!-- Moon: shown in dark mode --><span class="moon-icon" aria-hidden="true" data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M6 .278a.77.77 0 0 1 .08.858 7.208 7.208 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.787.787 0 0 1 .81.316.733.733 0 0 1-.031.893A8.349 8.349 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.752.752 0 0 1 6 .278z" data-astro-cid-l6lhmie6></path></svg></span><!-- Sun: shown in light mode --><span class="sun-icon" aria-hidden="true" hidden data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 1 1 .707.707zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707z" data-astro-cid-l6lhmie6></path></svg></span></button><script>
+  (function () {
+    var THEME_KEY = 'day0ops-theme';
+    var html = document.documentElement;
+
+    function getEffectiveTheme() {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved;
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+
+    function applyTheme(theme) {
+      html.setAttribute('data-theme', theme);
+      var btn = document.getElementById('theme-btn');
+      if (!btn) return;
+      var moon = btn.querySelector('.moon-icon');
+      var sun = btn.querySelector('.sun-icon');
+      if (moon) moon.hidden = theme === 'light';
+      if (sun) sun.hidden = theme === 'dark';
+      btn.setAttribute(
+        'aria-label',
+        theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      );
+    }
+
+    applyTheme(getEffectiveTheme());
+
+    var btn = document.getElementById('theme-btn');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = getEffectiveTheme() === 'light' ? 'dark' : 'light';
+        localStorage.setItem(THEME_KEY, next);
+        applyTheme(next);
+      });
+    }
+  })();
+</script></div><script>
+  (function () {
+    var searchBtn = document.getElementById('topbar-search');
+    if (searchBtn) {
+      searchBtn.addEventListener('click', function () {
+        document.dispatchEvent(new CustomEvent('day0ops:search-open'));
+      });
+    }
+  })();
+</script><div class="content-main" data-astro-cid-tldeq5d5><div class="post-layout" data-astro-cid-jo55ryrt><article class="post-article" data-astro-cid-jo55ryrt><header class="post-header" data-astro-cid-jo55ryrt><div class="post-header-meta" data-astro-cid-jo55ryrt><span class="severity-dot severity-dot--primary" aria-hidden="true" data-astro-cid-r7tdkfle></span><time datetime="2026-03-25" class="post-date" data-astro-cid-jo55ryrt>2026-03-25</time></div><h1 class="post-title" data-astro-cid-jo55ryrt>Kubernetes Gateway API: The Standard That Finally Makes Sense</h1><p class="post-description" data-astro-cid-jo55ryrt>The Ingress API is frozen. Gateway API is its successor. Here&#39;s the history, the architecture, and why you should adopt it now.</p><nav class="post-tags" aria-label="Post tags" data-astro-cid-jo55ryrt><span class="post-tags-label" data-astro-cid-jo55ryrt>Tags</span><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/kubernetes/" class="tag-badge" data-astro-cid-elsve2qn>#kubernetes</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/networking/" class="tag-badge" data-astro-cid-elsve2qn>#networking</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/gateway-api/" class="tag-badge" data-astro-cid-elsve2qn>#gateway-api</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/ingress/" class="tag-badge" data-astro-cid-elsve2qn>#ingress</a></nav></header><div class="post-body prose" data-astro-cid-jo55ryrt><h2 id="the-ingress-era-is-over">The Ingress era is over</h2>
+<p>The Kubernetes Ingress API is frozen. No new features, no enhancements, just security fixes until eventual deprecation. This happened quietly in Kubernetes 1.19 back in 2020, but the implications are only now becoming unavoidable: if you’re still building on Ingress, you’re building on a dead-end.</p>
+<p>Gateway API is the designated successor. It reached general availability in November 2023, and the project has shipped four major releases since. This is not another vendor’s networking CRD competing for attention. It’s an official Kubernetes SIG Network initiative, developed by the same community that maintains Kubernetes networking itself. The project has been called “the most collaborative API in Kubernetes history,” with hundreds of contributors from dozens of companies shaping its design.</p>
+<p>If you’re evaluating how to handle traffic routing in Kubernetes today, this is where you should start.</p>
+<h2 id="why-ingress-is-holding-you-back">Why Ingress is holding you back</h2>
+<p>The Ingress API did its job for years. It provided a standard way to expose HTTP services to external traffic. But the limitations have compounded, and the workarounds have become the norm.</p>
+<p><strong>The annotation problem.</strong> Every Ingress controller has its own custom annotations for features beyond basic path routing. Timeouts, retries, header manipulation, rate limiting—all configured through implementation-specific annotations. What works on NGINX Ingress Controller doesn’t work on Traefik. What works on Traefik doesn’t work on HAProxy. You’re not writing portable configuration. You’re writing configuration for your specific controller, and the Ingress resource is just the carrier.</p>
+<p><strong>The lowest common denominator trap.</strong> The original Ingress design required every feature to be universally implementable across all controllers. This strangled the API’s evolution. You can’t add native canary routing or traffic splitting because not every controller architecture supports it. Innovation happened outside the spec—in annotations, in vendor CRDs, in anything but the Ingress resource itself. The standard became a baseline that nobody extended.</p>
+<p><strong>The single-resource problem.</strong> Ingress combines two distinct concerns into one resource: infrastructure configuration (which load balancer, what ports, what TLS certificates) and routing rules (which paths go to which services). In multi-team clusters, this creates permission conflicts that don’t map to organizational boundaries. Application developers need to modify routing for their services but shouldn’t be changing infrastructure configuration. Cluster operators need to manage TLS certificates and listener configuration but shouldn’t be touching application-specific paths. One resource, one permission model, no clean separation.</p>
+<p><strong>The fragmentation evidence.</strong> The ecosystem responded to Ingress limitations by building alternatives. Istio created VirtualService and Gateway. Contour created HTTPProxy. Ambassador created Mapping. Traefik created IngressRoute. Each solved real problems that Ingress couldn’t address, but now you have five different ways to configure routing depending on which tool you picked. There’s no portability between them, no shared ecosystem, no convergence. Skills don’t transfer. Tooling doesn’t interoperate. The community’s collective learning is scattered across incompatible APIs.</p>
+<p>This is the state Gateway API was designed to fix.</p>
+<h2 id="what-gateway-api-actually-is">What Gateway API actually is</h2>
+<p>Gateway API is a collection of Kubernetes custom resources that provide a role-oriented, expressive, and portable way to configure traffic routing. The key insight is a separation of concerns that Ingress never made: infrastructure provisioning, traffic policy, and routing rules are different responsibilities that belong to different people.</p>
+<h3 id="the-three-personas">The three personas</h3>
+<p>Gateway API’s resource model maps directly to three organizational roles.</p>
+<p><strong>Infrastructure providers</strong> define GatewayClass resources. A GatewayClass describes a type of gateway infrastructure available in the cluster—the underlying load balancer technology, the controller that manages it, any shared configuration. This is the cloud provider saying “we offer Application Load Balancers” or the platform team saying “we run Envoy-based gateways.” GatewayClass is typically defined once per cluster or per infrastructure type, not per application.</p>
+<p><strong>Cluster operators</strong> define Gateway resources. A Gateway is a specific instance of traffic-handling infrastructure: which ports to listen on, what protocols to accept, what TLS certificates to use, which namespaces are allowed to attach routing rules. This is the platform team provisioning shared infrastructure and controlling who can use it.</p>
+<p><strong>Application developers</strong> define Route resources. An HTTPRoute specifies how HTTP traffic should be routed to their services: path matching, header-based routing, traffic weighting, redirects, rewrites. The team that owns the workload controls how traffic reaches it, without needing access to infrastructure configuration.</p>
+<h3 id="why-this-separation-matters">Why this separation matters</h3>
+<p>The role-oriented model aligns with how organizations actually work—and with how Kubernetes RBAC is designed.</p>
+<p>You can grant application teams permission to create HTTPRoute resources in their namespaces without giving them access to Gateway or GatewayClass resources. Developers can ship routing changes for their services without infrastructure team involvement. Infrastructure changes don’t require coordinating with every application team that uses the gateway. Each layer has clear ownership, clear boundaries, and can evolve on its own schedule.</p>
+<p>This isn’t just organizational convenience. It’s a security model. A compromised application namespace can modify routing for its own services but cannot reconfigure the gateway’s TLS certificates, change which ports are exposed, or affect routing for other namespaces. The blast radius of a permissions mistake is bounded by the resource type.</p>
+<h3 id="the-portability-promise">The portability promise</h3>
+<p>Gateway API eliminates the annotation problem by making features first-class API fields. Traffic weighting for canary deployments, header-based routing, request redirects, URL rewrites, timeouts, retries—these are all part of the spec, not implementation-specific extensions.</p>
+<p>The API defines three support levels:</p>
+<ul>
+<li><strong>Core</strong> features must be implemented by every conformant controller. If you use only core features, your configuration works everywhere.</li>
+<li><strong>Extended</strong> features are portable across implementations that support them. The spec defines the behavior; implementations opt in. If you use an extended feature on a conformant controller that supports it, the behavior is identical to any other conformant controller that supports it.</li>
+<li><strong>Implementation-specific</strong> features are explicitly marked as non-portable. You know what you’re giving up when you use them.</li>
+</ul>
+<p>This is a real portability guarantee backed by conformance tests, not a marketing claim. Implementations prove conformance by passing the test suite, and the results are public.</p>
+<h2 id="the-core-api-resources">The core API resources</h2>
+<p>The Gateway API resource model has three primary resources that form an interdependent hierarchy. Understanding how they connect is essential to using the API effectively.</p>
+<h3 id="gatewayclass">GatewayClass</h3>
+<p>A GatewayClass defines a type of gateway controller available in the cluster. It’s the template that describes what kind of infrastructure will handle traffic for Gateways that reference it.</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">GatewayClass</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">example-gateway-class</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  controllerName</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">example.com/gateway-controller</span></span></code></pre>
+<p>The <code>controllerName</code> field identifies which controller will reconcile Gateways that use this class. Each controller watches for Gateways referencing its GatewayClass and provisions the appropriate infrastructure.</p>
+<p>GatewayClass is typically created by infrastructure providers or platform teams, not by application developers. Most clusters have one or a small number of GatewayClasses available.</p>
+<h3 id="gateway">Gateway</h3>
+<p>A Gateway is an instance of traffic-handling infrastructure. It references a GatewayClass and defines the specifics: what ports to listen on, what protocols to accept, what TLS certificates to use, and which namespaces can attach routes.</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Gateway</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">production-gateway</span></span>
+<span class="line"><span style="color:#85E89D">  namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway-infra</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  gatewayClassName</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">example-gateway-class</span></span>
+<span class="line"><span style="color:#85E89D">  listeners</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">https</span></span>
+<span class="line"><span style="color:#85E89D">      protocol</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">HTTPS</span></span>
+<span class="line"><span style="color:#85E89D">      port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">443</span></span>
+<span class="line"><span style="color:#85E89D">      hostname</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;*.example.com&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      tls</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        mode</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Terminate</span></span>
+<span class="line"><span style="color:#85E89D">        certificateRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Secret</span></span>
+<span class="line"><span style="color:#85E89D">            name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">wildcard-example-com</span></span>
+<span class="line"><span style="color:#85E89D">      allowedRoutes</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        namespaces</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">          from</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Selector</span></span>
+<span class="line"><span style="color:#85E89D">          selector</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">            matchLabels</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">              gateway-access</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;true&#39;</span></span></code></pre>
+<p>The <code>listeners</code> array defines the entry points. Each listener specifies a protocol, port, and optional hostname. For HTTPS listeners, TLS configuration references Kubernetes Secrets containing certificates.</p>
+<p>The <code>allowedRoutes</code> field controls which namespaces can attach routes to this listener. Options include <code>Same</code> (only the Gateway’s namespace), <code>All</code> (any namespace), or <code>Selector</code> (namespaces matching a label selector). This is the access control mechanism that lets platform teams provision shared infrastructure while controlling who can use it.</p>
+<h3 id="httproute">HTTPRoute</h3>
+<p>An HTTPRoute defines how HTTP traffic matching certain criteria should be routed to backend services. It attaches to one or more Gateways and specifies matching rules and destinations.</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">HTTPRoute</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">app-routes</span></span>
+<span class="line"><span style="color:#85E89D">  namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-app</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  parentRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">production-gateway</span></span>
+<span class="line"><span style="color:#85E89D">      namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway-infra</span></span>
+<span class="line"><span style="color:#85E89D">  hostnames</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#9ECBFF">&#39;app.example.com&#39;</span></span>
+<span class="line"><span style="color:#85E89D">  rules</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">matches</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">path</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">            type</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">PathPrefix</span></span>
+<span class="line"><span style="color:#85E89D">            value</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">/api</span></span>
+<span class="line"><span style="color:#85E89D">      backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">api-service</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">8080</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">matches</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">path</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">            type</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">PathPrefix</span></span>
+<span class="line"><span style="color:#85E89D">            value</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">/</span></span>
+<span class="line"><span style="color:#85E89D">      backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">frontend-service</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">3000</span></span></code></pre>
+<p>The <code>parentRefs</code> field attaches this route to a Gateway. The Gateway must allow routes from this namespace, or the attachment will fail. <code>hostnames</code> filters which requests this route applies to. <code>rules</code> define the actual routing logic: match conditions and backend destinations.</p>
+<p>Traffic weighting for canary deployments is a first-class feature, not an annotation:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">HTTPRoute</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">canary-rollout</span></span>
+<span class="line"><span style="color:#85E89D">  namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-app</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  parentRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">production-gateway</span></span>
+<span class="line"><span style="color:#85E89D">      namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway-infra</span></span>
+<span class="line"><span style="color:#85E89D">  hostnames</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#9ECBFF">&#39;app.example.com&#39;</span></span>
+<span class="line"><span style="color:#85E89D">  rules</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">matches</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">path</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">            type</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">PathPrefix</span></span>
+<span class="line"><span style="color:#85E89D">            value</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">/</span></span>
+<span class="line"><span style="color:#85E89D">      backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">app-stable</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">8080</span></span>
+<span class="line"><span style="color:#85E89D">          weight</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">90</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">app-canary</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">8080</span></span>
+<span class="line"><span style="color:#85E89D">          weight</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">10</span></span></code></pre>
+<p>No annotations. No controller-specific syntax. This works on any conformant implementation.</p>
+<h3 id="grpcroute">GRPCRoute</h3>
+<p>GRPCRoute provides gRPC-specific routing with method-level matching. It reached GA alongside HTTPRoute and handles gRPC’s unique requirements natively:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">GRPCRoute</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">grpc-routes</span></span>
+<span class="line"><span style="color:#85E89D">  namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-app</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  parentRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">production-gateway</span></span>
+<span class="line"><span style="color:#85E89D">      namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway-infra</span></span>
+<span class="line"><span style="color:#85E89D">  rules</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">matches</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">method</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">            service</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">myapp.UserService</span></span>
+<span class="line"><span style="color:#85E89D">            method</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">GetUser</span></span>
+<span class="line"><span style="color:#85E89D">      backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">user-service</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">50051</span></span></code></pre>
+<h3 id="the-resource-hierarchy">The resource hierarchy</h3>
+<p>The relationship between resources flows in one direction:</p>
+<p><img src="/pr-preview/227240cdc5dada6ec20f994c1836b29f/blog/gateway-api-hierarchy.png" alt="Gateway API Resource Hierarchy: GatewayClass defines the controller, Gateway creates infrastructure instances, Routes attach to Gateways and direct traffic to Services"/></p>
+<p><strong>GatewayClass</strong> defines what controllers exist. <strong>Gateway</strong> creates instances of infrastructure, referencing a GatewayClass and controlling route attachment. <strong>Routes</strong> (HTTPRoute, GRPCRoute, etc.) attach to Gateways and direct traffic to <strong>Services</strong>.</p>
+<h3 id="standard-vs-experimental-resources">Standard vs. Experimental resources</h3>
+<p>Gateway API uses release channels to balance stability with innovation:</p>
+<table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>Resources</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Standard (GA)</strong></td>
+<td>GatewayClass, Gateway, HTTPRoute, GRPCRoute, ReferenceGrant, BackendTLSPolicy</td>
+<td>Production-ready, stable API</td>
+</tr>
+<tr>
+<td><strong>Experimental</strong></td>
+<td>TCPRoute, UDPRoute, TLSRoute, BackendLBPolicy</td>
+<td>API may change, use with caution</td>
+</tr>
+</tbody>
+</table>
+<p>Standard channel resources have full conformance test coverage and stability guarantees. Experimental resources are functional but may see breaking changes before graduation.</p>
+<h2 id="the-unification-story">The unification story</h2>
+<p>Gateway API started as “Ingress v2”—a better way to handle north-south traffic from external clients to services inside the cluster. It could have stopped there. Instead, the project expanded to address a parallel fragmentation problem: service mesh configuration.</p>
+<h3 id="the-gamma-initiative">The GAMMA initiative</h3>
+<p>In 2022, representatives from the service mesh community—Istio, Linkerd, Kuma—recognized an opportunity. Service mesh had the same problem Ingress had: every mesh defined its own custom resources for traffic policy. Istio used VirtualService and DestinationRule. Linkerd used ServiceProfile. What worked on one mesh didn’t transfer to another.</p>
+<p>The Gateway API for Mesh Management and Administration (GAMMA) initiative asked a simple question: what if the same API that handles ingress could also handle mesh traffic? HTTPRoute already expressed routing semantics. The resource model already separated concerns appropriately. Why build a different abstraction for east-west traffic?</p>
+<h3 id="how-it-works-for-mesh">How it works for mesh</h3>
+<p>For service mesh use cases, Routes attach directly to Service resources instead of Gateways:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io/v1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">HTTPRoute</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">service-routing</span></span>
+<span class="line"><span style="color:#85E89D">  namespace</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-app</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  parentRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Service</span></span>
+<span class="line"><span style="color:#85E89D">      name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-service</span></span>
+<span class="line"><span style="color:#85E89D">  rules</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">matches</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">headers</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">            - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">x-canary</span></span>
+<span class="line"><span style="color:#85E89D">              value</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;true&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-service-canary</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">8080</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">backendRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">my-service-stable</span></span>
+<span class="line"><span style="color:#85E89D">          port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">8080</span></span></code></pre>
+<p>No Gateway resource needed for internal traffic. The Service itself becomes the attachment point. Same HTTPRoute spec, same matching semantics, different attachment target.</p>
+<p>This means you learn one API and use it everywhere. Routing rules for external traffic and internal traffic use identical syntax. Platform teams can standardize on Gateway API whether they’re doing ingress-only, mesh-only, or both.</p>
+<h3 id="current-status">Current status</h3>
+<p>GAMMA reached the Standard channel (GA) in Gateway API v1.1, released in May 2024. This is not experimental mesh support—it’s the production-ready, community-endorsed way to configure service mesh routing using Gateway API.</p>
+<p>Conformant service mesh implementations include Istio (1.16+), Linkerd (2.14+), and Kuma (2.3+). Google Cloud Service Mesh implements GAMMA for GKE. The ecosystem has converged.</p>
+<h2 id="how-we-got-here">How we got here</h2>
+<p>Gateway API didn’t emerge fully formed. Understanding its evolution explains why the design looks the way it does and why you can trust its stability.</p>
+<h3 id="the-origin-2019">The origin (2019)</h3>
+<p>At KubeCon San Diego in 2019, Bowei Du from Google presented a proposal that would eventually become Gateway API. The working title was “Ingress v2,” and the motivation was clear: the Ingress API was designed for the lowest common denominator. Every feature had to be universally implementable, which meant the spec couldn’t express anything sophisticated. The result was fragmentation—every controller extended Ingress with annotations and alternative CRDs, and nothing was portable.</p>
+<p>Du’s proposal introduced the role-oriented resource model: separate resources for infrastructure definition, infrastructure instances, and routing rules, each aligned with different organizational roles. This separation of concerns became Gateway API’s defining characteristic.</p>
+<h3 id="collaborative-design-2020-2022">Collaborative design (2020-2022)</h3>
+<p>Unlike most Kubernetes APIs, Gateway API developed outside the core Kubernetes repository as Custom Resource Definitions. This enabled faster iteration and broader participation. The project wasn’t constrained by Kubernetes release cycles, and contributions didn’t require navigating the full Kubernetes contributor process.</p>
+<p>Gateway Enhancement Proposals (GEPs) structured the design process, similar to Kubernetes Enhancement Proposals but scoped to Gateway API. Each significant feature went through a proposal, review, and approval process before implementation. Over 30 GEPs have been merged, documenting the rationale behind every major design decision.</p>
+<p>Hundreds of contributors from dozens of companies shaped the API. Cloud providers (Google, AWS, Microsoft), infrastructure vendors (F5, Kong, Traefik Labs), service mesh projects (Istio, Linkerd), and independent contributors all participated. The project earned the label “the most collaborative API in Kubernetes history.”</p>
+<h3 id="release-channels-2021">Release channels (2021)</h3>
+<p>The project introduced Experimental and Standard release channels to balance innovation with stability. Features could iterate rapidly in the Experimental channel without stability guarantees, then graduate to Standard once the design stabilized and conformance tests were in place.</p>
+<p>This solved a tension that plagued Ingress: the spec couldn’t evolve because any change risked breaking existing implementations, but the lack of evolution drove users to non-standard alternatives. Gateway API’s channel model let the spec move forward while giving users clear signals about what was production-ready.</p>
+<h3 id="general-availability-november-2023">General availability (November 2023)</h3>
+<p>Gateway API v1.0 shipped with GatewayClass, Gateway, HTTPRoute, and GRPCRoute all in the Standard channel. Over 20 implementations were conformant at launch, including offerings from every major cloud provider and most major ingress controller projects.</p>
+<h3 id="since-ga">Since GA</h3>
+<p>The project has maintained a rapid release cadence:</p>
+<ul>
+<li><strong>v1.1 (May 2024)</strong>: GAMMA (service mesh support) graduated to Standard</li>
+<li><strong>v1.2 (October 2024)</strong>: Infrastructure labels for Gateway-generated resources, session persistence, timeouts</li>
+<li><strong>v1.3 (June 2025)</strong>: Request mirroring, CORS configuration, gateway merging, retry budgets</li>
+<li><strong>v1.4 (October 2025)</strong>: BackendTLSPolicy graduated to Standard, enabling gateway-to-backend TLS configuration</li>
+</ul>
+<p>Four major releases in two years, each adding meaningful capabilities while maintaining backward compatibility. The project has clear governance, active maintainers, and sustained momentum. This is not a stalled initiative or a vendor land-grab.</p>
+<h2 id="the-verdict">The verdict</h2>
+<p>If you’re running Ingress today, start planning your migration to Gateway API. If you’re starting a new cluster, use Gateway API from day one.</p>
+<p>The Ingress API is frozen. It will receive security fixes, but no new features. The annotation-based extensibility model that emerged to fill its gaps created the fragmentation problem Gateway API was built to solve. Continuing to build on Ingress means continuing to accumulate technical debt in an API the community has moved past.</p>
+<p>Gateway API offers a better model:</p>
+<ul>
+<li><strong>Role-oriented design</strong> that aligns with how organizations actually operate and how Kubernetes RBAC actually works</li>
+<li><strong>Portable configuration</strong> backed by conformance tests, not marketing claims</li>
+<li><strong>First-class features</strong> for traffic weighting, header routing, timeouts, and retries—no annotations required</li>
+<li><strong>Unified API</strong> for both ingress and service mesh, so you learn it once and use it everywhere</li>
+<li><strong>Active development</strong> with four major releases since GA and clear project governance</li>
+</ul>
+<p>The migration path exists. The <a href="https://github.com/kubernetes-sigs/ingress2gateway">ingress2gateway</a> tool helps convert existing Ingress resources to Gateway API equivalents. Twenty-five conformant implementations cover every major platform. The ecosystem has moved.</p>
+<p>If your existing Ingress setup is stable and you’re not experiencing active pain, there’s no emergency. But even then, new projects in that cluster should use Gateway API. The learning investment pays off immediately for ingress, and again when you’re ready for service mesh.</p>
+<p>The Ingress era served its purpose. Gateway API is what comes next.</p>
+<p>Start here.</p>
+<h2 id="resources">Resources</h2>
+<ul>
+<li><a href="https://gateway-api.sigs.k8s.io/">Gateway API Documentation</a> – official docs, concepts, and API reference</li>
+<li><a href="https://gateway-api.sigs.k8s.io/guides/getting-started/">Getting Started Guide</a> – step-by-step setup instructions</li>
+<li><a href="https://gateway-api.sigs.k8s.io/implementations/">Implementation List</a> – conformant controllers and their supported features</li>
+<li><a href="https://github.com/kubernetes-sigs/ingress2gateway">ingress2gateway</a> – migration tool for converting Ingress resources</li>
+<li><a href="https://gateway-api.sigs.k8s.io/mesh/">GAMMA Documentation</a> – service mesh support and configuration</li>
+<li><a href="https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/">Migrating from Ingress</a> – detailed migration guidance</li>
+</ul></div><footer class="post-footer" data-astro-cid-jo55ryrt><nav class="post-tags" aria-label="Post topics" data-astro-cid-jo55ryrt><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/kubernetes/" class="tag-badge" data-astro-cid-elsve2qn>#kubernetes</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/networking/" class="tag-badge" data-astro-cid-elsve2qn>#networking</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/gateway-api/" class="tag-badge" data-astro-cid-elsve2qn>#gateway-api</a><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/tags/ingress/" class="tag-badge" data-astro-cid-elsve2qn>#ingress</a></nav><section class="post-share" aria-label="Share this post" data-share-post data-url="https://day0ops.com/blog/kubernetes-gateway-api/" data-astro-cid-jpr2jkvu><div class="share-actions" data-astro-cid-jpr2jkvu><a href="https://twitter.com/intent/tweet?text=Kubernetes+Gateway+API%3A+The+Standard+That+Finally+Makes+Sense&amp;url=https%3A%2F%2Fday0ops.com%2Fblog%2Fkubernetes-gateway-api%2F" target="_blank" rel="noopener noreferrer" aria-label="Share this post on X" title="Share on X" data-astro-cid-jpr2jkvu><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jpr2jkvu><path d="M12.6.75h2.454l-5.36 6.142L16 15.25h-4.937l-3.867-5.07-4.425 5.07H.316l5.733-6.57L0 .75h5.063l3.495 4.633L12.601.75zm-.86 13.028h1.36L4.323 2.145H2.865z" data-astro-cid-jpr2jkvu></path></svg></a><a href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fday0ops.com%2Fblog%2Fkubernetes-gateway-api%2F" target="_blank" rel="noopener noreferrer" aria-label="Share this post on LinkedIn" title="Share on LinkedIn" data-astro-cid-jpr2jkvu><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-astro-cid-jpr2jkvu><path d="M4 9v11M10 20V9m0 5a4 4 0 0 1 8 0v6" data-astro-cid-jpr2jkvu></path><circle cx="4" cy="4" r="1" fill="currentColor" stroke="none" data-astro-cid-jpr2jkvu></circle></svg></a><a href="mailto:?subject=Kubernetes%20Gateway%20API%3A%20The%20Standard%20That%20Finally%20Makes%20Sense&amp;body=The%20Ingress%20API%20is%20frozen.%20Gateway%20API%20is%20its%20successor.%20Here's%20the%20history%2C%20the%20architecture%2C%20and%20why%20you%20should%20adopt%20it%20now.%0A%0Ahttps%3A%2F%2Fday0ops.com%2Fblog%2Fkubernetes-gateway-api%2F" aria-label="Share this post by email" title="Share by email" data-astro-cid-jpr2jkvu><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-astro-cid-jpr2jkvu><rect x="3" y="5" width="18" height="14" rx="2" data-astro-cid-jpr2jkvu></rect><path d="m3 7 9 6 9-6" data-astro-cid-jpr2jkvu></path></svg></a><button type="button" data-copy-link aria-label="Copy link to this post" title="Copy link" hidden data-astro-cid-jpr2jkvu><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" data-astro-cid-jpr2jkvu><rect x="8" y="8" width="12" height="12" rx="2" data-astro-cid-jpr2jkvu></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" data-astro-cid-jpr2jkvu></path></svg></button></div><p class="share-status" role="status" aria-live="polite" data-astro-cid-jpr2jkvu></p><input class="share-url" type="text" value="https://day0ops.com/blog/kubernetes-gateway-api/" readonly aria-label="Article link to copy" hidden data-astro-cid-jpr2jkvu></section><script type="module">document.querySelectorAll(`[data-share-post]`).forEach(e=>{let t=e.querySelector(`[data-copy-link]`),n=e.querySelector(`[role="status"]`),r=e.querySelector(`.share-url`),i=e.dataset.url;t&&n&&r&&i&&(t.hidden=!1,t.addEventListener(`click`,async()=>{try{await navigator.clipboard.writeText(i),n.textContent=`Link copied.`,r.hidden=!0}catch{n.textContent=`Select and copy the link below.`,r.hidden=!1,r.focus(),r.select()}}))});</script></footer><section class="related-posts" aria-label="Related posts" data-astro-cid-vrecybdq><h2 data-astro-cid-vrecybdq>Related posts</h2><div class="related-list" data-astro-cid-vrecybdq><a class="related-post" href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/blog/istio-ambient-mesh/" data-astro-cid-vrecybdq><time datetime="2026-03-25T00:00:00.000Z" data-astro-cid-vrecybdq>25 Mar 2026</time><h3 data-astro-cid-vrecybdq>Istio Ambient Mesh: The Service Mesh Reimagined</h3><p data-astro-cid-vrecybdq>The sidecar model had a good run. Istio Ambient changes the architecture entirely. Here&#39;s how it works and why it matters.</p><span class="read-post" data-astro-cid-vrecybdq>Read post <span aria-hidden="true" data-astro-cid-vrecybdq>↗</span></span></a></div></section><section class="comments-section" aria-label="Comments" data-astro-cid-nuen6n26><h2 class="comments-heading" data-astro-cid-nuen6n26>Comments</h2><div class="giscus-container" data-astro-cid-nuen6n26><script src="https://giscus.app/client.js" data-repo="day0ops/day0ops.github.io-blog-comments" data-repo-id="R_kgDORvyMWQ" data-category="Comments" data-category-id="DIC_kwDORvyMWc4C5MQ2" data-mapping="pathname" data-strict="1" data-reactions-enabled="1" data-emit-metadata="0" data-input-position="top" data-theme="dark" data-lang="en" data-loading="lazy" crossorigin="anonymous" async></script></div></section><script>
+  (function () {
+    var THEME_KEY = 'day0ops-theme';
+
+    function getTheme() {
+      var htmlTheme = document.documentElement.getAttribute('data-theme');
+      if (htmlTheme) return htmlTheme;
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved;
+      return 'dark';
+    }
+
+    function updateGiscusTheme(theme) {
+      var iframe = document.querySelector('iframe.giscus-frame');
+      if (iframe && iframe.contentWindow) {
+        iframe.contentWindow.postMessage(
+          { giscus: { setConfig: { theme: theme } } },
+          'https://giscus.app',
+        );
+      }
+    }
+
+    // Set initial theme on Giscus script element before it loads
+    var script = document.querySelector('script[src*="giscus.app"]');
+    if (script) {
+      script.setAttribute('data-theme', getTheme());
+    }
+
+    // Watch for theme changes on <html>
+    var observer = new MutationObserver(function (mutations) {
+      mutations.forEach(function (mutation) {
+        if (mutation.attributeName === 'data-theme') {
+          var newTheme = document.documentElement.getAttribute('data-theme');
+          if (newTheme) {
+            updateGiscusTheme(newTheme);
+          }
+        }
+      });
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+  })();
+</script></article><aside class="post-toc" aria-label="Table of contents" data-astro-cid-jo55ryrt><nav class="toc" aria-label="Table of contents" data-astro-cid-p33bl5ka><p class="toc-label" data-astro-cid-p33bl5ka>On this page</p><ul role="list" data-astro-cid-p33bl5ka><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#the-ingress-era-is-over" class="toc-link" data-astro-cid-p33bl5ka>The Ingress era is over</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#why-ingress-is-holding-you-back" class="toc-link" data-astro-cid-p33bl5ka>Why Ingress is holding you back</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#what-gateway-api-actually-is" class="toc-link" data-astro-cid-p33bl5ka>What Gateway API actually is</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-three-personas" class="toc-link" data-astro-cid-p33bl5ka>The three personas</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#why-this-separation-matters" class="toc-link" data-astro-cid-p33bl5ka>Why this separation matters</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-portability-promise" class="toc-link" data-astro-cid-p33bl5ka>The portability promise</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#the-core-api-resources" class="toc-link" data-astro-cid-p33bl5ka>The core API resources</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#gatewayclass" class="toc-link" data-astro-cid-p33bl5ka>GatewayClass</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#gateway" class="toc-link" data-astro-cid-p33bl5ka>Gateway</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#httproute" class="toc-link" data-astro-cid-p33bl5ka>HTTPRoute</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#grpcroute" class="toc-link" data-astro-cid-p33bl5ka>GRPCRoute</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-resource-hierarchy" class="toc-link" data-astro-cid-p33bl5ka>The resource hierarchy</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#standard-vs-experimental-resources" class="toc-link" data-astro-cid-p33bl5ka>Standard vs. Experimental resources</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#the-unification-story" class="toc-link" data-astro-cid-p33bl5ka>The unification story</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-gamma-initiative" class="toc-link" data-astro-cid-p33bl5ka>The GAMMA initiative</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#how-it-works-for-mesh" class="toc-link" data-astro-cid-p33bl5ka>How it works for mesh</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#current-status" class="toc-link" data-astro-cid-p33bl5ka>Current status</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#how-we-got-here" class="toc-link" data-astro-cid-p33bl5ka>How we got here</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-origin-2019" class="toc-link" data-astro-cid-p33bl5ka>The origin (2019)</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#collaborative-design-2020-2022" class="toc-link" data-astro-cid-p33bl5ka>Collaborative design (2020-2022)</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#release-channels-2021" class="toc-link" data-astro-cid-p33bl5ka>Release channels (2021)</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#general-availability-november-2023" class="toc-link" data-astro-cid-p33bl5ka>General availability (November 2023)</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#since-ga" class="toc-link" data-astro-cid-p33bl5ka>Since GA</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#the-verdict" class="toc-link" data-astro-cid-p33bl5ka>The verdict</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#resources" class="toc-link" data-astro-cid-p33bl5ka>Resources</a></li></ul></nav><script>
+  (function () {
+    const links = document.querySelectorAll('.toc-link');
+    if (!links.length) return;
+
+    const headingIds = Array.from(links).map((l) => l.getAttribute('href').slice(1));
+    const headingEls = headingIds.map((id) => document.getElementById(id)).filter(Boolean);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const id = entry.target.getAttribute('id');
+          const link = document.querySelector(`.toc-link[href="#${id}"]`);
+          if (link) link.classList.toggle('active', entry.isIntersecting);
+        });
+      },
+      { rootMargin: '0px 0px -60% 0px', threshold: 0 },
+    );
+
+    headingEls.forEach((el) => observer.observe(el));
+  })();
+</script></aside></div></div><footer class="site-footer" data-astro-cid-jo6i4kqk><div class="social-links" data-astro-cid-jo6i4kqk><a href="https://github.com/day0ops" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" data-astro-cid-jo6i4kqk></path></svg>GitHub</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://twitter.com/day0ops" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M12.6.75h2.454l-5.36 6.142L16 15.25h-4.937l-3.867-5.07-4.425 5.07H.316l5.733-6.57L0 .75h5.063l3.495 4.633L12.601.75zm-.86 13.028h1.36L4.323 2.145H2.865z" data-astro-cid-jo6i4kqk></path></svg>Twitter / X</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://linkedin.com/in/day0ops" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M0 1.146C0 .513.526 0 1.175 0h13.65C15.474 0 16 .513 16 1.146v13.708c0 .633-.526 1.146-1.175 1.146H1.175C.526 16 0 15.487 0 14.854zm4.943 12.248V6.169H2.542v7.225zm-1.2-8.212c.837 0 1.358-.554 1.358-1.248-.015-.709-.52-1.248-1.342-1.248S2.4 3.226 2.4 3.934c0 .694.521 1.248 1.327 1.248zm4.908 8.212V9.359c0-.216.016-.432.08-.586.173-.431.568-.878 1.232-.878.869 0 1.216.662 1.216 1.634v3.865h2.401V9.25c0-2.22-1.184-3.252-2.764-3.252-1.274 0-1.845.7-2.165 1.193v.025h-.016l.016-.025V6.169h-2.4c.03.678 0 7.225 0 7.225z" data-astro-cid-jo6i4kqk></path></svg>LinkedIn</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://bsky.app/profile/day0ops.com" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M8 1.5C5.9 1.5 4.1 2.6 3 4.3 2 5.8 1.5 7.4 1.5 8c0 .6.1 1.2.3 1.8C2.5 11.7 5 13.5 8 13.5s5.5-1.8 6.2-3.7c.2-.6.3-1.2.3-1.8 0-.6-.5-2.2-1.5-3.7C11.9 2.6 10.1 1.5 8 1.5zm0 2c1.4 0 2.7.7 3.5 1.8.7 1 1 2 1 2.7 0 .3 0 .6-.1.9C11.9 10 10.1 11 8 11s-3.9-1-4.4-2.6C3.5 8.1 3.5 7.8 3.5 7.5c0-.7.3-1.7 1-2.7C5.3 3.7 6.6 3 8 3z" data-astro-cid-jo6i4kqk></path></svg>Bluesky</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/rss.xml" class="social-link" data-astro-cid-jo6i4kqk><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M2 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2zm1.5 2.5c5.523 0 10 4.477 10 10a1 1 0 1 1-2 0 8 8 0 0 0-8-8 1 1 0 0 1 0-2zm0 4a6 6 0 0 1 6 6 1 1 0 1 1-2 0 4 4 0 0 0-4-4 1 1 0 0 1 0-2zm.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" data-astro-cid-jo6i4kqk></path></svg>RSS</a></div><div class="footer-text" data-astro-cid-jo6i4kqk><span data-astro-cid-jo6i4kqk>Made with <span class="heart" aria-label="love" data-astro-cid-jo6i4kqk>♥</span></span><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="/pr-preview/227240cdc5dada6ec20f994c1836b29f/" data-astro-cid-jo6i4kqk>day0ops.com</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk>CC BY 4.0</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><span data-astro-cid-jo6i4kqk>2026</span></div></footer></div></div><div class="search-overlay" id="search-modal" role="dialog" aria-modal="true" aria-label="Search posts" hidden data-astro-cid-etsyzymg><div class="search-backdrop" id="search-backdrop" data-astro-cid-etsyzymg></div><div class="search-panel" data-astro-cid-etsyzymg><div class="search-input-wrap" data-astro-cid-etsyzymg><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" class="search-icon" aria-hidden="true" data-astro-cid-etsyzymg><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" data-astro-cid-etsyzymg></path></svg><input type="search" class="search-input" id="search-input" placeholder="Search posts…" autocomplete="off" spellcheck="false" data-astro-cid-etsyzymg><kbd class="search-esc-hint" data-astro-cid-etsyzymg>ESC</kbd></div><div class="search-results" id="search-results" role="list" data-astro-cid-etsyzymg><div class="search-hint" data-astro-cid-etsyzymg>Start typing to search…</div></div></div></div><script>(function(){const posts = [{"title":"Istio Ambient Mesh: The Service Mesh Reimagined","href":"/blog/istio-ambient-mesh/","date":"Mar 2026","tags":["istio","networking","kubernetes","service-mesh"]},{"title":"Kubernetes Gateway API: The Standard That Finally Makes Sense","href":"/blog/kubernetes-gateway-api/","date":"Mar 2026","tags":["kubernetes","networking","gateway-api","ingress"]},{"title":"Hello, world","href":"/blog/hello-world/","date":"Mar 2026","tags":["meta"]}];
+
+  var modal = document.getElementById('search-modal');
+  var backdrop = document.getElementById('search-backdrop');
+  var input = document.getElementById('search-input');
+  var results = document.getElementById('search-results');
+
+  function openModal() {
+    modal.hidden = false;
+    setTimeout(function () {
+      input.focus();
+    }, 30);
+  }
+  function closeModal() {
+    modal.hidden = true;
+    input.value = '';
+    results.innerHTML = '<div class="search-hint">Start typing to search\u2026</div>';
+  }
+  function renderResults(query) {
+    var q = query.trim().toLowerCase();
+    if (!q) {
+      results.innerHTML = '<div class="search-hint">Start typing to search\u2026</div>';
+      return;
+    }
+    var matches = posts.filter(function (p) {
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.tags.some(function (t) {
+          return t.toLowerCase().includes(q);
+        })
+      );
+    });
+    if (!matches.length) {
+      var hint = document.createElement('div');
+      hint.className = 'search-hint';
+      hint.textContent = 'No posts found for “' + query + '”';
+      results.replaceChildren(hint);
+      return;
+    }
+    results.innerHTML = matches
+      .map(function (p) {
+        return (
+          '<a href="' +
+          p.href +
+          '" class="search-result-item" role="listitem">' +
+          '<span class="sr-title">' +
+          p.title +
+          '</span>' +
+          '<span class="sr-meta">' +
+          p.date +
+          (p.tags.length ? ' &middot; ' + p.tags.slice(0, 3).join(', ') : '') +
+          '</span>' +
+          '</a>'
+        );
+      })
+      .join('');
+    results.querySelectorAll('a').forEach(function (a) {
+      a.addEventListener('click', closeModal);
+    });
+  }
+
+  document.addEventListener('day0ops:search-open', openModal);
+  if (backdrop) backdrop.addEventListener('click', closeModal);
+  if (input)
+    input.addEventListener('input', function () {
+      renderResults(input.value);
+    });
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      e.preventDefault();
+      openModal();
+    }
+    if (e.key === 'Escape' && !modal.hidden) closeModal();
+  });
+})();</script><!-- gtag.js base snippet — loaded async but does NOT fire until consent granted --><script>(function(){const ga4Id = "G-XXXXXXXXXX";
+const adsId = "AW-XXXXXXXXXX";
+
+  window.dataLayer = window.dataLayer || [];
+  function gtag() {
+    dataLayer.push(arguments);
+  }
+  gtag('js', new Date());
+
+  gtag('consent', 'default', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+  });
+
+  var CONSENT_KEY = 'day0ops-analytics-consent';
+
+  function loadGtag() {
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ga4Id;
+    document.head.appendChild(s);
+  }
+
+  function grantConsent() {
+    gtag('consent', 'update', { analytics_storage: 'granted', ad_storage: 'granted' });
+    gtag('config', ga4Id);
+    gtag('config', adsId);
+  }
+
+  var stored = localStorage.getItem(CONSENT_KEY);
+  if (stored === 'granted') {
+    loadGtag();
+    grantConsent();
+  }
+
+  window.__analyticsConsent = { grant: grantConsent, loadGtag: loadGtag };
+})();</script><!-- Cookie banner: visibility set client-side to avoid build-time localStorage access --><!-- Starts hidden; the is:inline script below shows it if no decision has been stored --><div class="cookie-banner" id="cookie-banner" role="dialog" aria-modal="true" aria-label="Cookie consent" style="display: none" data-astro-cid-hq3mgpmn><p class="cookie-text" data-astro-cid-hq3mgpmn>This site uses Google Analytics and Ads to understand traffic. No personal data is sold.</p><div class="cookie-actions" data-astro-cid-hq3mgpmn><button class="cookie-btn cookie-btn--accept" id="cookie-accept" data-astro-cid-hq3mgpmn>Accept</button><button class="cookie-btn cookie-btn--decline" id="cookie-decline" data-astro-cid-hq3mgpmn>Decline</button></div></div><script>
+  (function () {
+    var KEY = 'day0ops-analytics-consent';
+    var banner = document.getElementById('cookie-banner');
+    var accept = document.getElementById('cookie-accept');
+    var decline = document.getElementById('cookie-decline');
+
+    if (!banner) return;
+
+    // Show banner only if no decision has been made yet
+    var stored = localStorage.getItem(KEY);
+    if (!stored) banner.style.display = 'flex';
+
+    accept.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'granted');
+      banner.style.display = 'none';
+      if (window.__analyticsConsent) {
+        window.__analyticsConsent.loadGtag();
+        window.__analyticsConsent.grant();
+      }
+    });
+
+    decline.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'denied');
+      banner.style.display = 'none';
+    });
+  })();
+</script></body></html><script>
+  (function () {
+    var nav = document.getElementById('sidenav');
+    var content = document.getElementById('content-area');
+    if (!nav || !content) return;
+
+    function sync() {
+      if (window.innerWidth <= 767) {
+        content.style.marginLeft = '';
+        return;
+      }
+      content.style.marginLeft = nav.classList.contains('collapsed') ? '52px' : '200px';
+    }
+    sync();
+    window.addEventListener('resize', sync);
+    var observer = new MutationObserver(sync);
+    observer.observe(nav, { attributes: true, attributeFilter: ['class'] });
+  })();
+</script>
