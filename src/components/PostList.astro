@@ -1,0 +1,66 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import PostMeta from './PostMeta.astro';
+
+/**
+ * Open list of posts: title, description, then date and tags.
+ * @prop posts Posts in display order.
+ */
+interface Props {
+  posts: CollectionEntry<'blog'>[];
+}
+
+const { posts } = Astro.props;
+---
+
+<div class="post-list">
+  {posts.map((post) => (
+    <article class="post-item">
+      <h2 class="post-item-title">
+        <a href={`/blog/${post.id}/`}>{post.data.title}</a>
+      </h2>
+      <p class="post-item-desc">{post.data.description}</p>
+      <PostMeta date={post.data.date} tags={post.data.tags} />
+    </article>
+  ))}
+</div>
+
+<style>
+  .post-item {
+    padding: 30px 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .post-item:first-child {
+    padding-top: 0;
+  }
+  .post-item-title {
+    font-size: 1.375rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.3;
+    margin-bottom: 8px;
+  }
+  .post-item-title a {
+    color: var(--color-text-hi);
+    text-decoration: none;
+  }
+  .post-item-title a:hover {
+    color: var(--color-primary);
+    text-decoration: none;
+  }
+  .post-item-desc {
+    font-size: 1rem;
+    line-height: 1.65;
+    color: var(--color-text-body);
+    margin-bottom: 14px;
+  }
+
+  @media (max-width: 767px) {
+    .post-item-title {
+      font-size: 1.1875rem;
+    }
+    .post-item-desc {
+      font-size: 0.9375rem;
+    }
+  }
+</style>
