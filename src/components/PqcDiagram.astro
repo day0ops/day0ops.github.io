@@ -1,17 +1,33 @@
 ---
+// Static 2D canvas diagrams for the post-quantum post. Each scene is drawn once in a
+// fixed logical coordinate space (860 px wide) and redrawn on resize and theme change.
 interface Props {
-  scene: 'hndl' | 'sizes' | 'handshake';
+  scene: 'mosca' | 'handshake' | 'sizes' | 'mesh';
   caption: string;
 }
+
+const HEIGHTS = { mosca: 340, handshake: 420, sizes: 560, mesh: 430 } as const;
 const { scene, caption } = Astro.props;
+const height = HEIGHTS[scene];
 ---
 
 <figure class="pqc-figure">
-  <canvas class="pqc-canvas" data-pqc-scene={scene} role="img" aria-label={caption}></canvas>
+  <div class="pqc-scroll">
+    <canvas
+      class="pqc-canvas"
+      data-pqc-scene={scene}
+      data-pqc-height={height}
+      style={`aspect-ratio: 860 / ${height}`}
+      role="img"
+      aria-label={caption}
+    ></canvas>
+  </div>
   <figcaption>{caption}</figcaption>
 </figure>
 
 <script>
+  const W = 860;
+
   type Palette = {
     text: string;
     body: string;
@@ -19,8 +35,11 @@ const { scene, caption } = Astro.props;
     accent: string;
     warn: string;
     oops: string;
+    success: string;
     surface: string;
     border: string;
+    bg: string;
+    font: string;
   };
 
   const readPalette = (): Palette => {
@@ -33,233 +52,487 @@ const { scene, caption } = Astro.props;
       accent: v('--color-primary', '#0284c7'),
       warn: v('--color-warn', '#f59e0b'),
       oops: v('--color-oops', '#f97316'),
+      success: v('--color-success', '#22c55e'),
       surface: v('--color-surface', '#f8fafc'),
       border: v('--color-border', '#e2e8f0'),
+      bg: v('--color-bg', '#ffffff'),
+      font: getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif',
     };
   };
 
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  type TextOpts = {
+    size?: number;
+    weight?: number;
+    color?: string;
+    align?: CanvasTextAlign;
+    baseline?: CanvasTextBaseline;
+  };
 
-  // Scene 1: harvest now, decrypt later
-  function drawHndl(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, c: Palette) {
-    const boxW = w * 0.22;
-    const boxH = h * 0.26;
-    const y = h * 0.34;
-    const xs = [w * 0.06, w * 0.39, w * 0.72];
-    const labels = [
-      ['You send data', 'encrypted today'],
-      ['Attacker stores', 'the captured traffic'],
-      ['Quantum computer', 'decrypts it later'],
-    ];
-    const progress = reduceMotion ? 1 : (t % 4) / 4;
-    const lit = progress > 0.9;
-
-    xs.forEach((x, i) => {
-      const hot = i === 2 && lit;
-      ctx.fillStyle = c.surface;
-      ctx.strokeStyle = hot ? c.oops : c.border;
-      ctx.lineWidth = hot ? 2.5 : 1.5;
+  function makeKit(ctx: CanvasRenderingContext2D, c: Palette) {
+    const text = (s: string, x: number, y: number, o: TextOpts = {}) => {
+      ctx.font = `${o.weight ?? 400} ${o.size ?? 14}px ${c.font}`;
+      ctx.fillStyle = o.color ?? c.text;
+      ctx.textAlign = o.align ?? 'left';
+      ctx.textBaseline = o.baseline ?? 'middle';
+      ctx.fillText(s, x, y);
+    };
+    const rrect = (x: number, y: number, w: number, h: number, r: number) => {
+      const rr = Math.min(r, w / 2, h / 2);
       ctx.beginPath();
-      ctx.roundRect(x, y, boxW, boxH, 10);
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    };
+    const box = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      fill: string,
+      stroke: string,
+      r = 8,
+    ) => {
+      rrect(x, y, w, h, r);
+      ctx.fillStyle = fill;
       ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.fillStyle = c.text;
-      ctx.font = `600 ${Math.max(12, w / 46)}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(labels[i][0], x + boxW / 2, y + boxH * 0.42);
-      ctx.fillStyle = c.body;
-      ctx.font = `${Math.max(11, w / 54)}px system-ui, sans-serif`;
-      ctx.fillText(labels[i][1], x + boxW / 2, y + boxH * 0.68);
-    });
-
-    // arrows
-    ctx.strokeStyle = c.muted;
-    ctx.lineWidth = 1.5;
-    [0, 1].forEach((i) => {
-      const x1 = xs[i] + boxW;
-      const x2 = xs[i + 1];
+    };
+    const arrow = (x1: number, y1: number, x2: number, y2: number, color: string, width = 2) => {
+      const a = Math.atan2(y2 - y1, x2 - x1);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = width;
       ctx.beginPath();
-      ctx.moveTo(x1 + 4, y + boxH / 2);
-      ctx.lineTo(x2 - 4, y + boxH / 2);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2 - 9 * Math.cos(a), y2 - 9 * Math.sin(a));
       ctx.stroke();
-    });
-
-    // moving packet: travels left to right across both arrows
-    const px = w * 0.06 + boxW + 4 + progress * (w * 0.72 - (w * 0.06 + boxW + 4));
-    if (progress <= 0.9) {
-      ctx.fillStyle = c.accent;
       ctx.beginPath();
-      ctx.arc(Math.min(px, w * 0.72 - 6), y + boxH / 2, 6, 0, Math.PI * 2);
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - 11 * Math.cos(a - 0.42), y2 - 11 * Math.sin(a - 0.42));
+      ctx.lineTo(x2 - 11 * Math.cos(a + 0.42), y2 - 11 * Math.sin(a + 0.42));
+      ctx.closePath();
       ctx.fill();
-    }
-
-    ctx.fillStyle = c.muted;
-    ctx.font = `${Math.max(11, w / 56)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText('Nothing breaks today. The risk is what gets read later.', w / 2, h * 0.85);
+    };
+    const dashed = (x1: number, y1: number, x2: number, y2: number, color: string) => {
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.restore();
+    };
+    const alpha = (color: string, a: number) => {
+      ctx.globalAlpha = a;
+      ctx.fillStyle = color;
+      return () => (ctx.globalAlpha = 1);
+    };
+    return { text, rrect, box, arrow, dashed, alpha };
   }
 
-  // Scene 2: sizes of key material (raw bytes, approximate)
-  const SIZE_ROWS: [string, number, 'accent' | 'warn'][] = [
-    ['X25519 public key', 32, 'accent'],
-    ['ECDSA P-256 signature', 64, 'accent'],
-    ['ML-KEM-768 public key', 1184, 'warn'],
-    ['ML-KEM-768 ciphertext', 1088, 'warn'],
-    ['ML-DSA-65 public key', 1952, 'warn'],
-    ['ML-DSA-65 signature', 3309, 'warn'],
+  // Mosca's inequality: data is at risk when x (shelf life) + y (migration time) > z.
+  function drawMosca(ctx: CanvasRenderingContext2D, c: Palette) {
+    const k = makeKit(ctx, c);
+    const y0 = 2026;
+    const y1 = 2046;
+    const x0 = 250;
+    const x1 = 830;
+    const X = (year: number) => x0 + ((year - y0) / (y1 - y0)) * (x1 - x0);
+
+    const rows = [
+      { y: 40, label: 'y = time to migrate', sub: 'inventory, upgrade, test' },
+      { y: 110, label: 'x = how long data stays secret', sub: 'data sent just before you finish' },
+      { y: 180, label: 'z = quantum computer exists', sub: 'nobody knows when' },
+    ];
+    rows.forEach((r) => {
+      k.text(r.label, 20, r.y + 9, { weight: 600, size: 14 });
+      k.text(r.sub, 20, r.y + 28, { size: 12.5, color: c.muted });
+    });
+
+    // y: migration, 2026 to 2032
+    k.box(X(2026), 40, X(2032) - X(2026), 36, c.accent, c.accent, 6);
+    k.text('6 years', (X(2026) + X(2032)) / 2, 58, { color: c.bg, weight: 600, align: 'center' });
+
+    // x: shelf life of data sent in 2032
+    k.box(X(2032), 110, X(2042) - X(2032), 36, c.warn, c.warn, 6);
+    k.text('10 years', (X(2032) + X(2042)) / 2, 128, {
+      color: '#1f2937',
+      weight: 600,
+      align: 'center',
+    });
+
+    // z: uncertain window
+    const reset = k.alpha(c.oops, 0.18);
+    k.rrect(X(2033), 180, X(2041) - X(2033), 36, 6);
+    ctx.fill();
+    reset();
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = c.oops;
+    ctx.lineWidth = 1.5;
+    k.rrect(X(2033), 180, X(2041) - X(2033), 36, 6);
+    ctx.stroke();
+    ctx.restore();
+    k.text('somewhere in here?', (X(2033) + X(2041)) / 2, 198, {
+      color: c.oops,
+      weight: 600,
+      align: 'center',
+    });
+
+    // At-risk overlap: data still secret after z may begin.
+    k.dashed(X(2033), 100, X(2033), 268, c.oops);
+    k.box(X(2033), 151, X(2042) - X(2033), 10, c.oops, c.oops, 3);
+    k.text('at risk', X(2042) + 8, 156, { color: c.oops, weight: 700 });
+
+    // Axis
+    k.dashed(x0, 268, x1, 268, c.border);
+    for (let yr = y0; yr <= y1; yr += 2) {
+      ctx.strokeStyle = c.muted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(X(yr), 264);
+      ctx.lineTo(X(yr), 272);
+      ctx.stroke();
+      k.text(String(yr), X(yr), 288, { size: 12, color: c.muted, align: 'center' });
+    }
+    k.text('today', X(2026), 30, { size: 12, color: c.muted, align: 'center' });
+    k.text(
+      'If x + y > z, data you send today can be read later.  Example values, not a forecast.',
+      W / 2,
+      322,
+      {
+        size: 13.5,
+        color: c.body,
+        align: 'center',
+      },
+    );
+  }
+
+  // Hybrid X25519MLKEM768 handshake with the RFC 10024 byte layout.
+  function drawHandshake(ctx: CanvasRenderingContext2D, c: Palette) {
+    const k = makeKit(ctx, c);
+    const cx = 120;
+    const sx = 740;
+    k.box(cx - 70, 16, 140, 40, c.surface, c.border);
+    k.box(sx - 70, 16, 140, 40, c.surface, c.border);
+    k.text('Client', cx, 36, { weight: 700, align: 'center' });
+    k.text('Server', sx, 36, { weight: 700, align: 'center' });
+    k.dashed(cx, 56, cx, 300, c.border);
+    k.dashed(sx, 56, sx, 300, c.border);
+
+    const chips = (y: number, parts: [string, string][], total: string) => {
+      ctx.font = `400 13px ${c.font}`;
+      const widths = parts.map(
+        ([a, b]) => Math.max(ctx.measureText(a).width, ctx.measureText(b).width) + 24,
+      );
+      const totalW = widths.reduce((s, w) => s + w, 0) + 30 + 90;
+      let x = (cx + sx) / 2 - totalW / 2;
+      parts.forEach(([a, b], i) => {
+        const pq = i === 0;
+        k.box(x, y, widths[i], 46, c.surface, pq ? c.warn : c.accent, 6);
+        k.text(a, x + widths[i] / 2, y + 15, { size: 12.5, color: c.body, align: 'center' });
+        k.text(b, x + widths[i] / 2, y + 32, { size: 14, weight: 700, align: 'center' });
+        x += widths[i];
+        if (i < parts.length - 1) {
+          k.text('+', x + 15, y + 23, { size: 18, weight: 700, color: c.muted, align: 'center' });
+          x += 30;
+        }
+      });
+      k.text(`= ${total}`, x + 12, y + 23, { size: 15, weight: 700 });
+    };
+
+    // ClientHello
+    k.text('ClientHello  ·  key_share: X25519MLKEM768 (0x11EC)', (cx + sx) / 2, 82, {
+      weight: 600,
+      align: 'center',
+    });
+    k.arrow(cx, 98, sx, 98, c.accent);
+    chips(
+      112,
+      [
+        ['ML-KEM-768 encapsulation key', '1,184 B'],
+        ['X25519 public key', '32 B'],
+      ],
+      '1,216 B',
+    );
+
+    // ServerHello
+    k.text('ServerHello  ·  key_share: X25519MLKEM768', (cx + sx) / 2, 192, {
+      weight: 600,
+      align: 'center',
+    });
+    k.arrow(sx, 208, cx, 208, c.accent);
+    chips(
+      222,
+      [
+        ['ML-KEM-768 ciphertext', '1,088 B'],
+        ['X25519 public key', '32 B'],
+      ],
+      '1,120 B',
+    );
+
+    // Combined secret
+    k.box(110, 318, 640, 84, c.surface, c.warn, 10);
+    k.text('Both sides:  shared secret = ML-KEM secret (32 B) ‖ X25519 secret (32 B)', W / 2, 344, {
+      weight: 700,
+      align: 'center',
+    });
+    k.text('64 bytes into the TLS 1.3 key schedule (HKDF).', W / 2, 366, {
+      color: c.body,
+      align: 'center',
+    });
+    k.text('An attacker has to break both parts to recover the session keys.', W / 2, 386, {
+      color: c.body,
+      align: 'center',
+    });
+  }
+
+  // Sizes on a log scale. Values in bytes from FIPS 203/204/205 and the classical specs.
+  type Row = [label: string, bytes: number, pq: boolean, note?: string] | [group: string];
+  const SIZE_ROWS: Row[] = [
+    ['Key exchange: sent on the wire'],
+    ['X25519 public key', 32, false],
+    ['ECDH P-256 public key', 65, false],
+    ['ML-KEM-768 ciphertext', 1088, true],
+    ['ML-KEM-768 encapsulation key', 1184, true],
+    ['Signatures: one per certificate and per handshake'],
+    ['Ed25519 signature', 64, false],
+    ['RSA-2048 signature', 256, false],
+    ['FN-DSA-512 signature (draft)', 666, true, '~'],
+    ['ML-DSA-44 signature', 2420, true],
+    ['ML-DSA-65 signature', 3309, true],
+    ['SLH-DSA-128s signature', 7856, true],
+    ['Public keys: one per certificate'],
+    ['Ed25519 public key', 32, false],
+    ['RSA-2048 public key', 256, false],
+    ['ML-DSA-44 public key', 1312, true],
+    ['ML-DSA-65 public key', 1952, true],
   ];
 
-  function drawSizes(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, c: Palette) {
-    const grow = reduceMotion ? 1 : Math.min(1, t / 1.2);
-    const labelW = w * 0.36;
-    const barMax = w - labelW - w * 0.14;
-    const rowH = (h * 0.86) / SIZE_ROWS.length;
-    const fs = Math.max(11, w / 52);
-    SIZE_ROWS.forEach(([label, bytes, tone], i) => {
-      const y = h * 0.05 + i * rowH;
-      ctx.textAlign = 'right';
-      ctx.fillStyle = c.text;
-      ctx.font = `${fs}px system-ui, sans-serif`;
-      ctx.fillText(label, labelW - 8, y + rowH * 0.62);
-      const len = Math.max(3, (bytes / 3309) * barMax * grow);
-      ctx.fillStyle = tone === 'warn' ? c.warn : c.accent;
-      ctx.beginPath();
-      ctx.roundRect(labelW, y + rowH * 0.22, len, rowH * 0.56, 4);
-      ctx.fill();
-      ctx.textAlign = 'left';
-      ctx.fillStyle = c.body;
-      ctx.fillText(`${bytes.toLocaleString('en-US')} B`, labelW + len + 6, y + rowH * 0.62);
+  function drawSizes(ctx: CanvasRenderingContext2D, c: Palette) {
+    const k = makeKit(ctx, c);
+    const x0 = 290;
+    const x1 = 760;
+    const lo = 1; // log10(10)
+    const hi = 4; // log10(10,000)
+    const X = (b: number) => x0 + ((Math.log10(b) - lo) / (hi - lo)) * (x1 - x0);
+    const top = 50;
+    const bottom = 540;
+
+    // Grid and legend
+    [10, 100, 1000, 10000].forEach((t) => {
+      k.dashed(X(t), top - 6, X(t), bottom, c.border);
+      k.text(t >= 1000 ? `${t / 1000} KB` : `${t} B`, X(t), top - 18, {
+        size: 12,
+        color: c.muted,
+        align: 'center',
+      });
+    });
+    k.box(20, 14, 12, 12, c.accent, c.accent, 2);
+    k.text('classical', 38, 20, { size: 12.5, color: c.body });
+    k.box(110, 14, 12, 12, c.warn, c.warn, 2);
+    k.text('post-quantum', 128, 20, { size: 12.5, color: c.body });
+    k.text('log scale', 20, 40, { size: 12, color: c.muted });
+
+    let y = top + 4;
+    SIZE_ROWS.forEach((row) => {
+      if (row.length === 1) {
+        y += 8;
+        k.text(row[0], 20, y + 10, { size: 13, weight: 700, color: c.muted });
+        y += 26;
+        return;
+      }
+      const [label, bytes, pq, note] = row;
+      k.text(label, x0 - 12, y + 11, { size: 13.5, align: 'right' });
+      k.box(
+        x0,
+        y + 2,
+        Math.max(4, X(bytes) - x0),
+        18,
+        pq ? c.warn : c.accent,
+        pq ? c.warn : c.accent,
+        3,
+      );
+      k.text(`${note ?? ''}${bytes.toLocaleString('en-US')} B`, X(bytes) + 8, y + 11, {
+        size: 13,
+        weight: 600,
+        color: c.body,
+      });
+      y += 28;
     });
   }
 
-  // Scene 3: hybrid key exchange, one step at a time
-  function drawHandshake(
-    ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    t: number,
-    c: Palette,
-  ) {
-    const cx = w * 0.18;
-    const sx = w * 0.82;
-    const top = h * 0.16;
-    const bottom = h * 0.84;
-    const fs = Math.max(11, w / 54);
-    const step = reduceMotion ? 3 : Math.floor((t % 6) / 1.5); // 0..3
-
-    ctx.textAlign = 'center';
-    ctx.font = `600 ${fs + 1}px system-ui, sans-serif`;
-    ctx.fillStyle = c.text;
-    ctx.fillText('Client', cx, top - h * 0.07);
-    ctx.fillText('Server', sx, top - h * 0.07);
-    ctx.strokeStyle = c.border;
-    ctx.lineWidth = 1.5;
-    [cx, sx].forEach((x) => {
-      ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, bottom);
-      ctx.stroke();
-    });
-
-    const msgs: { from: 'c' | 's'; text: string }[] = [
-      { from: 'c', text: 'X25519 share + ML-KEM public key' },
-      { from: 's', text: 'X25519 share + ML-KEM ciphertext' },
+  // Where TLS terminates on a typical Kubernetes request path, and PQ status per hop.
+  function drawMesh(ctx: CanvasRenderingContext2D, c: Palette) {
+    const k = makeKit(ctx, c);
+    const nodes = [
+      'Client /\nbrowser',
+      'Cloud load\nbalancer',
+      'Ingress\ngateway',
+      'Service A',
+      'Service B',
+      'External API\n(via egress)',
     ];
-    msgs.forEach((m, i) => {
-      if (step < i + 1) return;
-      const y = top + (bottom - top) * (0.3 + i * 0.3);
-      const x1 = m.from === 'c' ? cx : sx;
-      const x2 = m.from === 'c' ? sx : cx;
-      ctx.strokeStyle = c.accent;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x1, y);
-      ctx.lineTo(x2, y);
-      ctx.stroke();
-      const dir = x2 > x1 ? -1 : 1;
-      ctx.beginPath();
-      ctx.moveTo(x2, y);
-      ctx.lineTo(x2 + dir * 10, y - 6);
-      ctx.lineTo(x2 + dir * 10, y + 6);
-      ctx.closePath();
-      ctx.fillStyle = c.accent;
-      ctx.fill();
-      ctx.fillStyle = c.body;
-      ctx.font = `${fs}px system-ui, sans-serif`;
-      ctx.fillText(m.text, (cx + sx) / 2, y - 10);
+    const bw = 112;
+    const gap = (W - 40 - nodes.length * bw) / (nodes.length - 1);
+    const xs = nodes.map((_, i) => 20 + i * (bw + gap));
+    const by = 40;
+    const bh = 58;
+
+    // Mesh boundary around gateway, A and B
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = c.muted;
+    ctx.lineWidth = 1.2;
+    k.rrect(xs[2] - 10, by - 24, xs[4] + bw - xs[2] + 20, bh + 34, 12);
+    ctx.stroke();
+    ctx.restore();
+    k.text('Kubernetes cluster with a service mesh', xs[2], by - 12, { size: 12, color: c.muted });
+
+    nodes.forEach((n, i) => {
+      k.box(xs[i], by, bw, bh, c.surface, c.border);
+      const lines = n.split('\n');
+      lines.forEach((l, j) => {
+        k.text(l, xs[i] + bw / 2, by + bh / 2 + (j - (lines.length - 1) / 2) * 17, {
+          size: 13.5,
+          weight: 600,
+          align: 'center',
+        });
+      });
     });
 
-    if (step >= 2) {
-      ctx.fillStyle = c.surface;
-      ctx.strokeStyle = c.warn;
-      ctx.lineWidth = 2;
+    const hops: { status: 'ok' | 'cfg'; text: string }[] = [
+      {
+        status: 'ok',
+        text: 'Client → load balancer: modern browsers offer X25519MLKEM768; the LB TLS policy decides.',
+      },
+      {
+        status: 'cfg',
+        text: 'Load balancer → gateway: set the hybrid group in the gateway TLS settings.',
+      },
+      { status: 'cfg', text: 'Gateway → service: mesh mTLS, controlled by a mesh-wide setting.' },
+      {
+        status: 'cfg',
+        text: 'Service ↔ service: the same mesh setting (for example Istio COMPLIANCE_POLICY=pqc).',
+      },
+      { status: 'cfg', text: 'Egress → external API: only if the remote server supports it.' },
+    ];
+    const colorOf = (s: string) => (s === 'ok' ? c.success : c.warn);
+
+    hops.forEach((h, i) => {
+      const xa = xs[i] + bw + 3;
+      const xb = xs[i + 1] - 3;
+      k.arrow(xa, by + bh / 2, xb, by + bh / 2, colorOf(h.status), 2.5);
+      const mx = (xa + xb) / 2;
+      ctx.fillStyle = colorOf(h.status);
       ctx.beginPath();
-      ctx.roundRect(w * 0.22, bottom - h * 0.12, w * 0.56, h * 0.13, 8);
+      ctx.arc(mx, by + bh + 32, 11, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = c.text;
-      ctx.font = `600 ${fs}px system-ui, sans-serif`;
-      ctx.fillText('Shared secret = both results combined', w / 2, bottom - h * 0.05);
-    }
+      k.text(String(i + 1), mx, by + bh + 32.5, {
+        size: 12,
+        weight: 700,
+        color: '#0f172a',
+        align: 'center',
+      });
+    });
+
+    let ly = 180;
+    hops.forEach((h, i) => {
+      ctx.fillStyle = colorOf(h.status);
+      ctx.beginPath();
+      ctx.arc(32, ly, 9, 0, Math.PI * 2);
+      ctx.fill();
+      k.text(String(i + 1), 32, ly + 0.5, {
+        size: 11,
+        weight: 700,
+        color: '#0f172a',
+        align: 'center',
+      });
+      k.text(h.text, 52, ly, { size: 13.5, color: c.body });
+      ly += 30;
+    });
+
+    // Identity band
+    k.box(20, 340, W - 40, 46, c.surface, c.oops, 8);
+    k.text(
+      'Identity on every hop: certificates and signatures are still classical (RSA / ECDSA).',
+      W / 2,
+      363,
+      {
+        size: 13.5,
+        weight: 700,
+        align: 'center',
+      },
+    );
+
+    // Legend
+    const legend: [string, string][] = [
+      [c.success, 'on by default with current clients'],
+      [c.warn, 'needs configuration'],
+      [c.oops, 'not available yet'],
+    ];
+    let lx = 20;
+    legend.forEach(([col, label]) => {
+      k.box(lx, 402, 12, 12, col, col, 2);
+      ctx.font = `400 12.5px ${c.font}`;
+      k.text(label, lx + 18, 408, { size: 12.5, color: c.muted });
+      lx += 18 + ctx.measureText(label).width + 28;
+    });
   }
 
   const draws = {
-    hndl: drawHndl,
-    sizes: drawSizes,
+    mosca: drawMosca,
     handshake: drawHandshake,
+    sizes: drawSizes,
+    mesh: drawMesh,
   } as const;
 
-  document.querySelectorAll<HTMLCanvasElement>('canvas[data-pqc-scene]').forEach((canvas) => {
-    const scene = canvas.dataset.pqcScene as keyof typeof draws;
-    const draw = draws[scene];
+  const canvases = [...document.querySelectorAll<HTMLCanvasElement>('canvas[data-pqc-scene]')];
+
+  const paint = (canvas: HTMLCanvasElement) => {
+    const draw = draws[canvas.dataset.pqcScene as keyof typeof draws];
     const ctx = canvas.getContext('2d');
-    if (!draw || !ctx) return;
+    const h = Number(canvas.dataset.pqcHeight);
+    if (!draw || !ctx || !h || canvas.clientWidth === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const scale = canvas.clientWidth / W;
+    canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(h * scale * dpr);
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+    ctx.clearRect(0, 0, W, h);
+    draw(ctx, readPalette());
+  };
 
-    let width = 0;
-    let height = 0;
-    let running = false;
-    const start = performance.now();
+  const paintAll = () => canvases.forEach(paint);
 
-    const paint = (now: number) => {
-      ctx.clearRect(0, 0, width, height);
-      draw(ctx, width, height, (now - start) / 1000, readPalette());
-    };
-
-    const loop = (now: number) => {
-      if (!running) return;
-      paint(now);
-      requestAnimationFrame(loop);
-    };
-
-    new ResizeObserver(() => {
-      const dpr = window.devicePixelRatio || 1;
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paint(performance.now());
-    }).observe(canvas);
-
-    // Animate only while the diagram is on screen, and only once at a time.
-    new IntersectionObserver((entries) => {
-      const visible = entries[0]?.isIntersecting ?? false;
-      const wasRunning = running;
-      running = visible && !reduceMotion;
-      if (running && !wasRunning) requestAnimationFrame(loop);
-    }).observe(canvas);
+  canvases.forEach((canvas) => new ResizeObserver(() => paint(canvas)).observe(canvas));
+  // Redraw when the theme toggle changes data-theme, when the OS theme changes, and once fonts load.
+  new MutationObserver(paintAll).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'class'],
   });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintAll);
+  document.fonts?.ready.then(paintAll);
 </script>
 
 <style>
   .pqc-figure {
     margin: 2rem 0;
   }
+  .pqc-scroll {
+    overflow-x: auto;
+  }
   .pqc-canvas {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 9;
-    max-height: 420px;
+    min-width: 640px;
   }
   .pqc-figure figcaption {
     margin-top: 0.5rem;

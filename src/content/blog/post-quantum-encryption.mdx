@@ -1,122 +1,336 @@
 ---
 title: 'Post-Quantum Encryption: What It Is and Why the Clock Is Already Running'
 date: 2026-12-06
-description: 'Quantum computers will eventually break the maths behind most encryption on the internet. Here is what that means, what is already being done about it, and what you can do now.'
+description: 'Quantum computers will eventually break the maths behind most encryption on the internet. What that means, how the new algorithms and hybrid TLS work byte by byte, and what to change in your platform now.'
 tags: [post-quantum, cryptography, tls, security, service-mesh]
 severity: warn
 ---
 
 import PqcDiagram from '../../components/PqcDiagram.astro';
 
-Most of the encryption that protects your bank, your messages and your company's internal traffic rests on maths that a large enough quantum computer could solve quickly. Such a computer does not exist yet. But the data being protected today may still matter when it does. That gap is why post-quantum cryptography (PQC) is no longer a research topic. It is a migration project, and the deadlines are being set now.
+Most of the encryption that protects your bank, your messages and your company's internal traffic rests on maths that a large enough quantum computer could solve quickly. Such a computer does not exist yet. But data protected today may still matter when it does, and replacing cryptography across a whole industry takes years. That gap is why post-quantum cryptography (PQC) is no longer a research topic. It is a migration project, and the deadlines are being set now.
 
-This post explains the problem without assuming a background in cryptography, then gets into the details that engineers need to plan the move.
+The first part of this post explains the problem without assuming any background in cryptography. The second part is for engineers: how the new algorithms work, what a hybrid TLS handshake looks like byte by byte, why certificates are the hard part, where a Kubernetes platform needs changes, and commands you can run today to check your own systems.
 
 ## The lock problem, in plain words
 
-Think of encryption as a lock on a box. Today's public-key cryptography works like a lock whose key is hard to work out from the lock itself. Two parties can agree on a shared secret over an open network without ever sending that secret. Nearly every secure website, VPN and API relies on this trick.
+There are two families of encryption on the internet, and quantum computers affect them very differently.
 
-The trick depends on a maths problem that ordinary computers cannot solve in any useful time. A quantum computer running Shor's algorithm could solve it in hours or days rather than millions of years. It is not that keys get too short to guess. The problem itself stops being hard.
+**Symmetric encryption** (such as AES) is the workhorse. Both sides share the same secret key and use it to scramble and unscramble data. It is fast, and it protects nearly every byte you send.
 
-Symmetric encryption, such as AES, is in much better shape. Quantum computers speed up guessing a key, but they do not break it. Doubling the key length is enough to keep it strong, and AES-256 is already in wide use.
+**Public-key cryptography** (such as RSA and elliptic curves) solves a harder problem: how do two parties who have never met agree on that shared key over an open network, and how does one prove who it is? Think of a padlock that anyone can snap shut but only one person can open. You publish the open padlock; anyone can lock a box with it; only you hold the key.
+
+That padlock is safe because working out the key from the padlock means solving a maths problem (factoring huge numbers, or the elliptic-curve version of a similar problem) that ordinary computers cannot solve in any useful time. In 1994 Peter Shor showed that a large quantum computer could solve exactly these problems efficiently. It is not that the keys become too short. The problem itself stops being hard, so making keys longer does not help.
+
+Symmetric encryption is in much better shape. Quantum computers can speed up guessing a symmetric key (Grover's algorithm), but only by roughly a square root, and that speed-up is hard to use in practice. AES with a 128-bit key still meets NIST's lowest post-quantum security level, and AES-256 is already in wide use.
+
+## What breaks and what doesn't
+
+| Primitive                   | What it is used for                     | Quantum attack       | Outcome                                                      |
+| --------------------------- | --------------------------------------- | -------------------- | ------------------------------------------------------------ |
+| RSA                         | Key transport, signatures, certificates | Shor                 | Broken; longer keys do not help                              |
+| ECDH (X25519, P-256, P-384) | Key exchange in TLS, SSH, VPNs          | Shor                 | Broken                                                       |
+| ECDSA, EdDSA                | Signatures, certificates, code signing  | Shor                 | Broken                                                       |
+| Finite-field Diffie-Hellman | Older key exchange                      | Shor                 | Broken                                                       |
+| AES-128, AES-256            | Encrypting the data itself              | Grover (square-root) | Fine. NIST rates AES-128 at its lowest post-quantum category |
+| SHA-256, SHA-3              | Hashing, integrity                      | Grover-style         | Fine                                                         |
+
+The practical summary: **everything that does key exchange or signatures needs replacing; the bulk encryption does not.** People call a quantum computer big enough to do this a _cryptographically relevant quantum computer_, or CRQC.
+
+## How close is a quantum computer that matters?
+
+Nobody can give a date, but the estimates of how big the machine needs to be keep falling:
+
+- In 2019, Craig Gidney and Martin Ekerå estimated that factoring a 2048-bit RSA number would take about [20 million noisy qubits running for about 8 hours](https://arxiv.org/abs/1905.09749).
+- In May 2025, Gidney published a new estimate: [fewer than a million noisy qubits, running for less than a week](https://arxiv.org/abs/2505.15917), under the same hardware assumptions (0.1% gate error rate, a one-microsecond error-correction cycle). Better algorithms cut the qubit count by about 20 times.
+
+Today's machines are far smaller than either figure, and building a reliable machine at that scale is still an open engineering problem. The point of these papers is the trend: the target keeps moving closer as the algorithms improve, independent of hardware progress.
+
+On 2 December 2026, the US Office of the National Cyber Director, NSA and CISA issued a [joint statement](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities) saying that US AI companies had disclosed discoveries affecting the security of some cryptography in use today. Their assessment is that these do not pose an immediate, widespread threat, and the statement does not name the algorithms involved. NSA told owners of national security systems to accelerate their move to post-quantum cryptography ([news coverage](https://therecord.media/cisa-oncd-nsa-cryptography-warnings-quantum-resistance-guidance)). Read it as a reason to move faster, not as evidence that a particular algorithm is broken.
 
 ## Why "later" is a problem today
 
-Here is the part that makes the threat urgent. An attacker does not need a quantum computer today to cause harm. They can record encrypted traffic now, store it, and decrypt it once the technology exists. Security researchers call this **harvest now, decrypt later**.
+An attacker does not need a quantum computer today to cause harm later. They can record encrypted traffic now, store it, and decrypt it once a quantum computer exists. This is called **harvest now, decrypt later**, and it is why the work cannot wait for the machine to appear.
+
+Michele Mosca turned this into a simple test, usually called [Mosca's inequality](https://eprint.iacr.org/2015/1075). Let:
+
+- **x** be how long your data must stay secret,
+- **y** be how long it will take you to migrate, and
+- **z** be how long until a quantum computer can break today's encryption.
+
+If **x + y > z**, data you send today can be read while it still matters.
 
 <PqcDiagram
-  scene="hndl"
-  caption="Harvest now, decrypt later: encrypted data captured today stays useful to an attacker until a quantum computer can open it."
+  scene="mosca"
+  caption="Mosca's inequality with example values: a six-year migration plus ten years of required secrecy runs into the window where a quantum computer may exist."
 />
 
-This matters most for information with a long shelf life: medical records, government and defence secrets, trade secrets, and the signing keys for software that will still be in use in a decade.
+This matters most for information with a long shelf life: health records, legal and financial data, government and defence material, trade secrets, and anything that identifies people. It matters less for data that is worthless in a week.
 
-Not every part of the internet is equally exposed. The two jobs of cryptography face different clocks:
+The two jobs of public-key cryptography also run on different clocks:
 
-- **Keeping traffic secret** (key exchange) is exposed to harvest-now attacks, so the work is urgent.
-- **Proving identity** (signatures and certificates) can only be forged once a working quantum computer exists. Recorded traffic does not help an attacker forge a signature. The work is still needed, but its timing is different.
+- **Keeping traffic secret** (key exchange) is exposed to harvest-now attacks, so it is urgent now.
+- **Proving identity** (signatures and certificates) can only be forged once a working quantum computer exists. Recording today's traffic does not help an attacker forge a signature tomorrow. The work is still needed, especially for things that live a long time, such as firmware signing keys and root certificates, but the timing is different.
 
-## The answer: new maths that quantum computers struggle with
+That split explains the order of the rollout: key exchange first, signatures second.
 
-The US standards body, NIST, ran a multi-year competition to choose replacements. In August 2024 it published the first three standards:
+## The new algorithms
 
-- **ML-KEM** (FIPS 203) for key exchange, the replacement for the Diffie-Hellman family.
-- **ML-DSA** (FIPS 204) for digital signatures.
-- **SLH-DSA** (FIPS 205) for signatures, based on hash functions and designed as a conservative backup.
+The US standards body, NIST, ran an open competition from 2016 and published its first three post-quantum standards in August 2024. More are on the way.
 
-In March 2025 NIST also selected **HQC** as a second key-exchange method built on different maths, as a backup in case ML-KEM is ever weakened. The HQC standard is still being written.
+### ML-KEM (FIPS 203): key exchange
 
-NIST's transition report, IR 8547, was finalised in October 2026. Its schedule is:
+[ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) (formerly Kyber) is the replacement for Diffie-Hellman key exchange. Its security rests on a problem called _Module Learning With Errors_ (MLWE).
 
-- Quantum-vulnerable public-key algorithms (RSA, elliptic-curve Diffie-Hellman and signatures) are **deprecated after 2030**, meaning they should no longer be used for new work.
-- They are **disallowed after 2035**.
-- Federal systems that handle high-value data are expected to use post-quantum key establishment by the end of 2030.
+The intuition: solving a set of linear equations is easy for a computer. Add a small random error to every equation, in hundreds of dimensions, and recovering the original solution becomes very hard. No known algorithm, classical or quantum, does it efficiently. In ML-KEM a public key is roughly a random matrix **A** and a vector **t = A·s + e**, where **s** is the secret and **e** is small noise. The sender uses the public key to hide a random message under its own fresh noise. The receiver, who knows **s**, can strip away most of the structure; what remains is the message plus a little noise, which rounding removes.
 
-NIST's own experience is that past cryptographic transitions took 10 to 20 years, which is why the planning starts now.
+Two details matter to engineers:
 
-## Hybrid: belt and braces during the transition
+- **It is a KEM, not Diffie-Hellman.** Diffie-Hellman is symmetric: both sides send a public value and combine. A _key encapsulation mechanism_ works in one direction. One side publishes an encapsulation key; the other runs `Encaps` on it, which returns a shared secret and a ciphertext; the first side runs `Decaps` on the ciphertext to get the same secret. TLS 1.3 fits this neatly: the client's key share is the encapsulation key, and the server's key share is the ciphertext.
+- **It is built for active attackers.** ML-KEM wraps the basic scheme in a Fujisaki-Okamoto-style transform. On decapsulation it re-encrypts and checks the result, and a tampered ciphertext produces an unrelated random key instead of an error. Implementations must keep that check constant-time.
 
-Nobody wants to bet everything on new maths that is only a few years old. So the internet is moving to **hybrid** key exchange: the connection combines a classic method (X25519) with a post-quantum one (ML-KEM). An attacker has to break both. If the new method turns out to have a flaw, the classic one still protects the traffic. If a quantum computer appears, the new one still protects it.
+| Parameter set | NIST category | Encapsulation key | Ciphertext | Shared secret |
+| ------------- | ------------- | ----------------- | ---------- | ------------- |
+| ML-KEM-512    | 1             | 800 B             | 768 B      | 32 B          |
+| ML-KEM-768    | 3             | 1,184 B           | 1,088 B    | 32 B          |
+| ML-KEM-1024   | 5             | 1,568 B           | 1,568 B    | 32 B          |
 
-<PqcDiagram
-  scene="handshake"
-  caption="A hybrid TLS handshake: the client and server each send a classic and a post-quantum key share, and the session key comes from both."
-/>
+NIST's security categories compare each scheme with breaking AES: category 1 is as hard as recovering an AES-128 key, category 3 as hard as AES-192, and category 5 as hard as AES-256. NIST recommends ML-KEM-768 as the default. ML-KEM is fast to compute; the cost that shows up in practice is size on the wire.
 
-The IETF is standardising hybrid groups for TLS, the protocol behind HTTPS. The most common one, X25519MLKEM768, is already the default in several major browsers, operating systems and cryptography libraries. Cloudflare reports that about 29% of the human web traffic it sees was using post-quantum key exchange at the end of 2025. By April 2026 it was over 65%. These are Cloudflare's own measurements and they cover its network, so treat them as a signal, not a global census.
+### ML-DSA (FIPS 204): signatures
 
-## The catch: bigger keys and signatures
+[ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) (formerly Dilithium) is the general-purpose signature scheme. It is also lattice-based. Signing uses rejection sampling: the signer may throw away a candidate signature that would leak information about the key and try again, so signing time varies slightly. Verification is fast.
 
-Post-quantum algorithms need more room. Their public keys and signatures are much larger than the ones they replace, which affects the size of every handshake.
+| Parameter set | NIST category | Public key | Signature |
+| ------------- | ------------- | ---------- | --------- |
+| ML-DSA-44     | 2             | 1,312 B    | 2,420 B   |
+| ML-DSA-65     | 3             | 1,952 B    | 3,309 B   |
+| ML-DSA-87     | 5             | 2,592 B    | 4,627 B   |
+
+For comparison, an Ed25519 public key is 32 bytes and its signature is 64 bytes.
+
+### SLH-DSA (FIPS 205), LMS and XMSS: hash-based signatures
+
+[SLH-DSA](https://csrc.nist.gov/pubs/fips/205/final) (formerly SPHINCS+) relies only on the security of hash functions, which are very well understood. That makes it the conservative choice if lattices ever turn out weaker than expected. The trade-off is size and speed: the public key is tiny (32 bytes at category 1), but signatures are 7,856 bytes in the small variant (SLH-DSA-128s) and 17,088 bytes in the fast one (128f), and signing is slow. It suits long-lived roots of trust where signatures are rare.
+
+[LMS and XMSS](https://csrc.nist.gov/pubs/sp/800/208/final) are older, _stateful_ hash-based schemes. Each one-time key may only ever sign once, so the signer must track state carefully; restoring a key from backup can be catastrophic. They are approved for software and firmware signing, and NSA's CNSA 2.0 suite requires them for that job.
+
+### What is still coming: FN-DSA and HQC
+
+- **FN-DSA** (FIPS 206, based on Falcon) has much smaller signatures than ML-DSA: about 666 bytes at its lowest level. It is harder to implement safely, because signing relies on floating-point arithmetic that must be constant-time. At the time of writing it is still a draft.
+- **HQC** was [selected in March 2025](https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption) as a second key-exchange method built on different maths (error-correcting codes). It is a backup in case lattice schemes are weakened. NIST expects the final standard in 2027.
 
 <PqcDiagram
   scene="sizes"
-  caption="Approximate raw sizes in bytes. Post-quantum values (orange) are several times larger than classic ones (blue). Signature sizes matter most for certificates."
+  caption="Raw sizes in bytes on a log scale. Each step on the axis is ten times larger. Post-quantum keys and signatures (orange) are tens to hundreds of times larger than the classical ones (blue) they replace."
 />
 
-For key exchange the extra cost is small: a few kilobytes on the first request. For certificates it is harder. A typical HTTPS connection carries a chain of certificates, each with a signature, so the handshake grows by several kilobytes. Some middleboxes and older clients break when handshakes get larger, and that is one reason rollouts are gradual.
+## Hybrid key exchange in TLS 1.3, byte by byte
 
-Certificates are where the work is hardest. Google has said it will not put post-quantum X.509 certificates into the Chrome Root Store. Instead it plans to move to Merkle Tree Certificates, a different way of proving that a certificate is valid that keeps the data sent to the browser small. Its plan runs through 2027. Cloudflare has a similar roadmap, including post-quantum authentication to origin servers in 2026 and Merkle Tree Certificates for visitors in 2027.
+Nobody wants to bet everything on maths that has only been standardised for a few years. So the internet is moving to **hybrid** key exchange: each connection runs a classical exchange (X25519) and a post-quantum one (ML-KEM) together, and derives its keys from both. If ML-KEM turns out to have a flaw, X25519 still protects the traffic. If a quantum computer appears, ML-KEM still does.
 
-## Timeline at a glance
+The groups are defined in [RFC 10024](https://www.rfc-editor.org/info/rfc10024) (August 2026):
 
-| When     | What                                                                                                              |
-| -------- | ----------------------------------------------------------------------------------------------------------------- |
-| Aug 2024 | NIST publishes ML-KEM, ML-DSA and SLH-DSA                                                                         |
-| Mar 2025 | NIST selects HQC as a backup key-exchange method                                                                  |
-| Oct 2026 | NIST IR 8547 finalised: deprecate after 2030, disallow after 2035                                                 |
-| Dec 2026 | Joint US statement on the security of some cryptography in use, plus a security advisory from NSA                 |
-| 2027     | Chrome's Merkle Tree Certificate phases begin; HQC standard expected                                              |
-| 2030     | Quantum-vulnerable key exchange deprecated; federal high-value systems expected on post-quantum key establishment |
-| 2035     | Quantum-vulnerable public-key crypto disallowed                                                                   |
+| Group              | Code point | Client key share | Server key share |
+| ------------------ | ---------- | ---------------- | ---------------- |
+| X25519MLKEM768     | 0x11EC     | 1,216 B          | 1,120 B          |
+| SecP256r1MLKEM768  | 0x11EB     | 1,249 B          | 1,153 B          |
+| SecP384r1MLKEM1024 | 0x11ED     | 1,665 B          | 1,665 B          |
 
-Dates come from NIST, the IETF, the browser vendors and Cloudflare. The December 2026 statement is the one I would re-check against the original text before relying on it.
+Here is what happens with X25519MLKEM768, the group nearly everyone uses:
 
-## What to do now
+<PqcDiagram
+  scene="handshake"
+  caption="X25519MLKEM768 in TLS 1.3 (RFC 10024). The client sends an ML-KEM encapsulation key and an X25519 share; the server answers with an ML-KEM ciphertext and its own X25519 share; both secrets feed the key schedule."
+/>
 
-You do not need to understand every bit of the maths to act. Engineering teams can start with a short list:
+1. The client generates an ML-KEM-768 key pair and an X25519 key pair. Its `key_share` is the encapsulation key followed by the X25519 public key: 1,184 + 32 = **1,216 bytes**.
+2. The server runs `Encaps` against the client's encapsulation key and does its half of X25519. Its `key_share` is the ML-KEM ciphertext followed by its X25519 public key: 1,088 + 32 = **1,120 bytes**.
+3. Both sides now hold two 32-byte secrets. The shared secret is the **ML-KEM secret followed by the X25519 secret**, 64 bytes in all, and it goes into the normal TLS 1.3 key schedule (HKDF) where the elliptic-curve secret used to go. The derived keys stay safe as long as either secret does.
 
-1. **Inventory your cryptography.** Find every place you use RSA, elliptic-curve keys or certificates: load balancers, gateways, service-to-service traffic, VPNs, code-signing and backups. You cannot migrate what you have not listed.
-2. **Identify data with a long shelf life.** Start where a harvest-now attack would hurt most.
-3. **Turn on hybrid key exchange where your platform supports it.** Many cloud load balancers, CDNs and recent libraries already offer X25519MLKEM768. Check your versions: older OpenSSL releases, some Java versions and some Windows clients will not negotiate it.
-4. **Plan for crypto-agility.** Design so that algorithms are chosen by configuration, not hard-coded into applications. The platform layer, such as the load balancer, gateway or mesh, is the cheapest place to change algorithms for many services at once.
-5. **Measure the cost.** Larger handshakes change latency and can trip firewalls and proxies. Test with real clients before you enforce anything.
-6. **Track certificates separately.** Post-quantum signatures for certificates are on a slower track, so watch the standards work rather than expecting a switch-over.
+A few details that surprise people:
 
-## Where this fits in service meshes
+- **The order differs between groups.** X25519MLKEM768 puts ML-KEM first; the two NIST-curve groups put the elliptic-curve part first. The draft explained the choice by NIST's key-derivation rules (SP 800-56C), which want the FIPS-approved secret first. If you write your own parser, follow the RFC per group.
+- **Clients usually send two key shares.** Browsers and OpenSSL 3.5 send both X25519MLKEM768 and plain X25519. A server that does not understand the hybrid group can answer with X25519 straight away instead of asking the client to retry, which would cost a round trip.
+- **The ClientHello no longer fits in one packet.** The hybrid share adds about 1.2 KB, which pushes the ClientHello past a typical 1,500-byte packet. Some servers and middleboxes assumed the ClientHello always arrived in one piece and broke; the [tldr.fail](https://tldr.fail/) project documents the problem. Cloudflare Radar now [detects a "split ClientHello" bug](https://developers.cloudflare.com/changelog/post/2026-05-29-radar-pq-tls-bug-detection/) when a site fails only with the larger post-quantum handshake. If you run TLS-inspecting firewalls or older load balancers, test them.
 
-Service meshes are a practical place to start because they terminate many connections in one place. Istio, for example, can now be configured to prefer or require X25519MLKEM768 on its proxies. Its own documentation calls that setting experimental and says it is necessary but not sufficient for compliance. Workload certificates in most meshes are still classic, so mesh-level key exchange is one layer of the job, not the whole job.
+### How far the rollout has got
 
-Two recent posts from Solo.io cover this ground in more depth. I work at Solo.io, so treat them as the view of my employer:
+Hybrid key exchange is already the default in much of the stack. Cloudflare keeps a [support list](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/); as of mid-2026 it included:
 
-- [Agility is King for Post-Quantum Cryptography in 2027](http://solo.io/blog/agility-is-king-for-post-quantum-cryptography-in-2027) argues that teams should start the transition now, keep algorithms easy to change, and push that flexibility into the platform layer.
-- [Post-Quantum Cryptography in Istio: What Works Today and How to Enforce It](https://www.solo.io/blog/post-quantum-cryptography-istio-what-works-today-how-to-enforce) walks through what Istio supports now, what still does not work, and how to enforce hybrid key exchange.
+- **Browsers and operating systems:** Chrome and Edge 131+, Firefox 132+ on desktop, Safari 26+, and iOS and macOS 26 system-wide.
+- **Libraries and runtimes:** OpenSSL 3.5+, [Go 1.24+](https://go.dev/doc/go1.24) (on by default; `GODEBUG=tlsmlkem=0` turns it off), Node.js 24.5+ and 22.20+, OpenJDK 27+, and rustls 0.23.27+.
+- **Traffic:** Cloudflare saw post-quantum key exchange grow from about 29% to 52% of human web traffic during 2025 ([year in review](https://blog.cloudflare.com/radar-2025-year-in-review/)), and over 65% by April 2026 ([roadmap](https://blog.cloudflare.com/post-quantum-roadmap/)). These are its own measurements on its own network.
+- **Cloud load balancers:** Google Cloud's load balancers have [negotiated X25519MLKEM768 by default since October 2026](https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls) on the client-facing connection, and AWS load balancers offer [post-quantum TLS policies](https://aws.amazon.com/about-aws/whats-new/2025/11/network-load-balancers-post-quantum-key-exchange-tls).
+
+It is not only TLS:
+
+- **SSH:** OpenSSH made the hybrid `mlkem768x25519-sha256` key exchange [the default in 10.0](https://www.openssh.com/txt/release-10.0) (April 2025), and [10.1 warns](https://www.openssh.org/pq.html) when a connection falls back to a non-post-quantum exchange.
+- **Messaging:** Signal added [PQXDH](https://signal.org/blog/pqxdh/) in 2023, and Apple's iMessage moved to [PQ3](https://security.apple.com/blog/imessage-pq3/) in 2024.
+- **VPNs:** IKEv2 gained a way to run [several key exchanges in one handshake](https://www.rfc-editor.org/rfc/rfc9370) (RFC 9370), which is how ML-KEM gets added to IPsec. WireGuard's handshake is Curve25519-only, but its [optional pre-shared key](https://www.wireguard.com/protocol/) is mixed in for post-quantum resistance, if you can distribute those keys safely.
+
+## Signatures and certificates: the harder half
+
+Swapping the key exchange adds a few kilobytes to one message. Swapping signatures touches every certificate, every certificate authority and every client that verifies them.
+
+A typical HTTPS handshake carries several signatures and public keys: the server's public key in its certificate, the intermediate CA's signature on that certificate, the intermediate's own public key and the root's signature on it, the server's `CertificateVerify` signature over the handshake, and usually two Certificate Transparency timestamps, each signed. Cloudflare [estimated](https://blog.cloudflare.com/another-look-at-pq-signatures/) that moving all of that to ML-DSA-44 adds about **14.7 KB** to the handshake.
+
+That number matters because of how TCP starts a connection. A server may only send about ten packets, roughly 14 KB ([RFC 6928](https://www.rfc-editor.org/rfc/rfc6928)), before it must wait for the client to acknowledge them. A handshake that no longer fits costs an extra round trip. QUIC has a similar limit: before it has validated the client's address, a server may send at most three times the bytes it has received ([RFC 9000](https://www.rfc-editor.org/rfc/rfc9000)).
+
+The standards are arriving:
+
+- [RFC 9881](https://www.rfc-editor.org/info/rfc9881) (October 2025) defines ML-DSA in X.509 certificates.
+- [ML-DSA for TLS 1.3](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/) is in the RFC Editor queue, with code points 0x0904 to 0x0906.
+
+But the public web is taking a different route. Google has said it [will not add post-quantum X.509 certificates to the Chrome Root Store](https://blog.google/security/cultivating-a-robust-and-efficient-quantum-safe-https/) and is backing **Merkle Tree Certificates** (MTCs) instead. With MTCs, a certificate authority signs a whole batch of certificates at once by signing the root of a Merkle tree. Your certificate then carries an inclusion proof (a short list of hashes) instead of a chain of signatures, and browsers learn the signed tree roots ahead of time. The most common certificates need no signature in the handshake at all. Chrome's plan bootstraps public MTCs with Certificate Transparency log operators in Q1 2027 and launches a quantum-resistant root store that only accepts MTCs in Q3 2027. The [specification](https://datatracker.ietf.org/doc/draft-ietf-plants-merkle-tree-certs/) is still an IETF draft.
+
+**Private PKI is a different story.** Inside your own platform you control both the certificate authority and every client: service-mesh mTLS, internal APIs, device fleets. There you can issue ML-DSA certificates once every client library in the path can verify them, without waiting for browsers. Test that first; certificate parsing and path validation are exactly where older libraries fail.
+
+A note on stopgaps: moving from P-256 to P-384 or from RSA-2048 to RSA-3072 adds margin against _classical_ attacks. A quantum computer breaks all of them just the same.
+
+## Timeline
+
+| When        | What                                                                                      | Source                                                                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aug 2024    | NIST publishes ML-KEM, ML-DSA and SLH-DSA                                                 | [NIST](https://csrc.nist.gov/projects/post-quantum-cryptography)                                                                                                                                  |
+| Mar 2025    | NIST selects HQC; UK NCSC publishes migration timelines                                   | [NIST](https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption), [NCSC](https://www.ncsc.gov.uk/guidance/pqc-migration-timelines)                  |
+| Apr 2025    | OpenSSH 10.0 makes hybrid ML-KEM the default                                              | [OpenSSH](https://www.openssh.com/txt/release-10.0)                                                                                                                                               |
+| Jun 2025    | EU publishes its coordinated roadmap                                                      | [European Commission](https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography)                                                   |
+| Aug 2026    | RFC 10024 standardises hybrid TLS groups                                                  | [RFC 10024](https://www.rfc-editor.org/info/rfc10024)                                                                                                                                             |
+| Oct 2026    | NIST IR 8547 finalised                                                                    | [NIST](https://csrc.nist.gov/pubs/ir/8547/final)                                                                                                                                                  |
+| Dec 2026    | US joint statement on recent cryptographic advances                                       | [CISA](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities)                                                                        |
+| End of 2026 | EU member states start their transition                                                   | [European Commission](https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography)                                                   |
+| 2027        | New US national security systems must support quantum-resistant algorithms (CNSSP 15)     | [CISA](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities)                                                                        |
+| 2027        | Chrome's Merkle Tree Certificate phases; HQC standard expected                            | [Google](https://blog.google/security/cultivating-a-robust-and-efficient-quantum-safe-https/)                                                                                                     |
+| 2028        | NCSC: discovery complete and migration plan in place                                      | [NCSC](https://www.ncsc.gov.uk/guidance/pqc-migration-timelines)                                                                                                                                  |
+| 2030        | NIST deprecates quantum-vulnerable public-key algorithms; EU critical infrastructure done | [NIST](https://csrc.nist.gov/pubs/ir/8547/final), [European Commission](https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography) |
+| 2031        | NCSC: highest-priority migrations complete                                                | [NCSC](https://www.ncsc.gov.uk/guidance/pqc-migration-timelines)                                                                                                                                  |
+| 2035        | NIST disallows them; NCSC and EU migrations complete                                      | [NIST](https://csrc.nist.gov/pubs/ir/8547/final)                                                                                                                                                  |
+
+NIST's own view, in IR 8547, is that past cryptographic transitions have taken 10 to 20 years. Measured against 2035, that means starting now.
+
+## Where Kubernetes and service meshes fit
+
+On a typical request path, TLS starts and ends several times. Each hop has its own client, its own server and its own settings, so "we enabled post-quantum TLS" usually means one hop, not the whole path.
+
+<PqcDiagram
+  scene="mesh"
+  caption="Where TLS terminates on a typical Kubernetes request path. Each numbered hop negotiates its own key exchange; certificates on every hop are still classical."
+/>
+
+- **Edge.** Modern browsers already offer X25519MLKEM768. Whether it is used depends on your load balancer or CDN policy (see above).
+- **Gateways.** Ingress and egress gateways are usually Envoy, NGINX or HAProxy. Upstream Envoy [changed its default curve list](https://github.com/envoyproxy/envoy/pull/47225) to X25519MLKEM768, X25519 and P-256 in September 2026, with a runtime flag to roll it back. Check your Envoy version's release notes to see whether you have it; on older versions, set the curves explicitly.
+- **Mesh mTLS.** Istio 1.27 added a [`COMPLIANCE_POLICY=pqc`](https://istio.io/latest/news/releases/1.27.x/announcing-1.27/change-notes/) setting that enforces TLS 1.3 and X25519MLKEM768 for mesh traffic. The [reference docs](https://istio.io/latest/docs/reference/commands/pilot-discovery/) call it experimental, and it applies to the whole mesh: a peer that cannot negotiate the hybrid group is rejected. In ambient mode it must be set on both istiod and ztunnel. Istio 1.27 itself is out of support, so use a supported release.
+- **Certificates.** Mesh workload certificates are still classical, so the identity layer in the diagram stays orange for now.
+- **The control plane.** Kubernetes [1.33 was the first release built with Go 1.24](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/), so the API server and clients negotiate X25519MLKEM768 by default. The Kubernetes post warns about version skew: a newer `kubectl` talking to an older cluster can quietly fall back to classical X25519.
+- **Kernel datapaths.** Encryption done by the CNI with WireGuard uses Curve25519 for its handshake. kTLS only moves record encryption into the kernel; the handshake, and so the key exchange, still happens in user space.
+- **FIPS.** ML-KEM is a FIPS-approved algorithm, and NIST allows hybrids to be validated when one part is approved. Whether _your_ validated module covers it is a separate question. Some vendors still disable post-quantum key exchange in FIPS mode, so check your module's certificate.
+
+## Try it yourself
+
+You can check most of this from a laptop. The commands below were tested on 6 December 2026.
+
+**Check what a server negotiates** (needs OpenSSL 3.5 or later; macOS ships LibreSSL at `/usr/bin/openssl`, so use Homebrew's `openssl@3`):
+
+```bash
+openssl s_client -connect cloudflare.com:443 -servername cloudflare.com \
+  -groups X25519MLKEM768:X25519 </dev/null 2>/dev/null \
+  | grep -E "Negotiated TLS1.3 group|Protocol"
+```
+
+```text
+Negotiated TLS1.3 group: X25519MLKEM768
+Protocol: TLSv1.3
+```
+
+**Check whether a server supports it at all** by offering only the hybrid group. A server without support fails the handshake with alert 40 (`handshake failure`):
+
+```bash
+openssl s_client -connect example.com:443 -servername example.com \
+  -groups X25519MLKEM768 </dev/null
+```
+
+**Check SSH:**
+
+```bash
+ssh -Q kex | grep mlkem                       # does your client support it?
+ssh -v git@example.com 2>&1 | grep "kex: algorithm"   # what did this connection use?
+```
+
+**Configure a server.** With OpenSSL 3.5 underneath, the group names are the same everywhere. For NGINX:
+
+```nginx
+ssl_protocols TLSv1.3 TLSv1.2;
+ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;
+```
+
+For an Envoy listener or cluster TLS context:
+
+```yaml
+common_tls_context:
+  tls_params:
+    ecdh_curves: [X25519MLKEM768, X25519, P-256]
+```
+
+In Go 1.24 or later, the default `tls.Config` already prefers X25519MLKEM768. To make it explicit:
+
+```go
+cfg := &tls.Config{
+	MinVersion:       tls.VersionTLS13,
+	CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
+}
+```
+
+Keep a classical fallback (X25519) in the list until you know every client supports the hybrid group. Offering only the hybrid group is how you _enforce_ it, and that should be a deliberate decision per hop.
+
+## A migration playbook
+
+1. **Inventory your cryptography.** List every place that uses RSA, elliptic-curve keys or certificates: load balancers, gateways, service-to-service traffic, databases, VPNs, SSH, code and firmware signing, token signing (JWTs), encrypted backups whose keys are wrapped with RSA, and hardware security modules. A [cryptographic bill of materials](https://cyclonedx.org/capabilities/cbom/) (CBOM) gives that list a standard format.
+2. **Rank by Mosca's inequality.** Long-lived secrets and long-lived signing keys go first. The NCSC suggests finishing discovery and planning by 2028.
+3. **Turn on hybrid key exchange, hop by hop.** Start at the edge, where browsers already support it, then gateways, then internal traffic. Make the negotiated group visible in your telemetry, so you can see fallbacks.
+4. **Test the network, not just the servers.** Larger handshakes break some firewalls, TLS-inspecting proxies and load balancers. Run real clients through the real path.
+5. **Plan the PKI change separately.** Watch the Merkle Tree Certificate work for public certificates. For private PKI, check ML-DSA support in every library that parses certificates, and keep certificate lifetimes short so you can rotate quickly.
+6. **Build for crypto-agility.** Choose algorithms through configuration in a few central places (load balancers, gateways, the mesh, shared libraries), not in application code. The Kubernetes version-skew example shows what happens when the choice is baked into each binary.
+7. **Ask your vendors.** For each product: does it support hybrid key exchange today, when will it support ML-DSA, and does its FIPS validation cover the new algorithms?
+
+And a few things to avoid:
+
+- **Going post-quantum-only too early.** Hybrid keeps the classical safety net while the new algorithms mature.
+- **Implementing the algorithms yourself.** Use OpenSSL, BoringSSL, AWS-LC, Go's standard library or another well-reviewed implementation. Side channels are where lattice code goes wrong.
+- **Counting on quantum key distribution (QKD).** It needs special hardware and dedicated links and does not authenticate anything by itself. [NSA](https://www.nsa.gov/Cybersecurity/Post-Quantum-Cybersecurity-Resources/) does not recommend it for national security systems, and the UK NCSC takes the same view.
+
+## Further reading from Solo.io
+
+Two recent posts from Solo.io go deeper into the platform side. I work at Solo.io, so treat them as the view of my employer:
+
+- [Agility is King for Post-Quantum Cryptography in 2027](http://solo.io/blog/agility-is-king-for-post-quantum-cryptography-in-2027) argues for starting the transition now and putting crypto-agility in the platform layer.
+- [Post-Quantum Cryptography in Istio: What Works Today and How to Enforce It](https://www.solo.io/blog/post-quantum-cryptography-istio-what-works-today-how-to-enforce) walks through what Istio supports today, how to enforce hybrid key exchange, and which gaps remain.
 
 ## Sources
 
-- NIST, FIPS 203, 204 and 205 (August 2024), and NIST IR 8547 (October 2026)
-- IETF, draft-ietf-tls-ecdhe-mlkem (hybrid key exchange for TLS) and draft-ietf-tls-mldsa (ML-DSA in TLS 1.3)
-- IETF, RFC 9881 (ML-DSA in X.509 certificates)
-- Cloudflare, post-quantum adoption data and roadmap
-- Google, plans for quantum-safe HTTPS and Merkle Tree Certificates
-- Istio documentation on post-quantum settings
+**Standards and guidance**
+
+- NIST: [FIPS 203 (ML-KEM)](https://csrc.nist.gov/pubs/fips/203/final), [FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final), [FIPS 205 (SLH-DSA)](https://csrc.nist.gov/pubs/fips/205/final), [SP 800-208 (LMS and XMSS)](https://csrc.nist.gov/pubs/sp/800/208/final)
+- NIST: [IR 8547, Transition to Post-Quantum Cryptography Standards](https://csrc.nist.gov/pubs/ir/8547/final) and [HQC selection](https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption)
+- IETF: [RFC 10024, hybrid ECDHE and ML-KEM for TLS 1.3](https://www.rfc-editor.org/info/rfc10024), [RFC 9881, ML-DSA in X.509](https://www.rfc-editor.org/info/rfc9881), [ML-DSA in TLS 1.3](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/), [Merkle Tree Certificates](https://datatracker.ietf.org/doc/draft-ietf-plants-merkle-tree-certs/), [RFC 9370, multiple key exchanges in IKEv2](https://www.rfc-editor.org/rfc/rfc9370)
+- IETF: [RFC 6928, TCP initial window](https://www.rfc-editor.org/rfc/rfc6928) and [RFC 9000, QUIC](https://www.rfc-editor.org/rfc/rfc9000)
+- Government: [CISA joint statement (December 2026)](https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities), [NSA post-quantum resources](https://www.nsa.gov/Cybersecurity/Post-Quantum-Cybersecurity-Resources/), [UK NCSC migration timelines](https://www.ncsc.gov.uk/guidance/pqc-migration-timelines), [EU coordinated roadmap](https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography)
+
+**Research**
+
+- Gidney (2025), [How to factor 2048 bit RSA integers with less than a million noisy qubits](https://arxiv.org/abs/2505.15917)
+- Gidney and Ekerå (2019), [How to factor 2048 bit RSA integers in 8 hours using 20 million noisy qubits](https://arxiv.org/abs/1905.09749)
+- Mosca (2015), [Cybersecurity in an era with quantum computers: will we be ready?](https://eprint.iacr.org/2015/1075)
+
+**Deployment data and vendor documentation**
+
+- Cloudflare: [post-quantum support list](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/), [2025 year in review](https://blog.cloudflare.com/radar-2025-year-in-review/), [post-quantum roadmap](https://blog.cloudflare.com/post-quantum-roadmap/), [another look at post-quantum signatures](https://blog.cloudflare.com/another-look-at-pq-signatures/), [split ClientHello detection](https://developers.cloudflare.com/changelog/post/2026-05-29-radar-pq-tls-bug-detection/)
+- Google: [quantum-safe HTTPS and Merkle Tree Certificates](https://blog.google/security/cultivating-a-robust-and-efficient-quantum-safe-https/), [Cloud Load Balancing post-quantum TLS](https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls)
+- AWS: [post-quantum TLS on load balancers](https://aws.amazon.com/about-aws/whats-new/2025/11/network-load-balancers-post-quantum-key-exchange-tls)
+- [tldr.fail](https://tldr.fail/), on servers that break with split ClientHellos
+- [Go 1.24 release notes](https://go.dev/doc/go1.24), [OpenSSL 3.5 release notes](https://openssl-library.org/news/openssl-3.5-notes/), [OpenSSH 10.0 release notes](https://www.openssh.com/txt/release-10.0), [OpenSSH post-quantum page](https://www.openssh.org/pq.html)
+- [Signal PQXDH](https://signal.org/blog/pqxdh/), [Apple iMessage PQ3](https://security.apple.com/blog/imessage-pq3/), [WireGuard protocol](https://www.wireguard.com/protocol/)
+- [Istio 1.27 change notes](https://istio.io/latest/news/releases/1.27.x/announcing-1.27/change-notes/), [Istio pilot-discovery reference](https://istio.io/latest/docs/reference/commands/pilot-discovery/), [Envoy default curves change](https://github.com/envoyproxy/envoy/pull/47225), [Post-Quantum Cryptography in Kubernetes](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/)
+- [CycloneDX CBOM](https://cyclonedx.org/capabilities/cbom/)
+
+Dates, versions and standards status are current as of 6 December 2026.
