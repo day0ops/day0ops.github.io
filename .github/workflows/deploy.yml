@@ -213,9 +213,14 @@ jobs:
 
       - run: rm -rf .git
 
+      # deploy-pages rejects a run holding two artifacts of the same name,
+      # so name it per attempt to keep a failed deploy re-runnable.
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: .
 
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
