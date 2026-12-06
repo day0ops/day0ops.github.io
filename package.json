@@ -12,6 +12,7 @@
     "generate": "node scripts/generate-brand-assets.mjs",
     "verify": "node scripts/verify-assets.mjs",
     "verify:explorer": "node scripts/verify-explorer.mjs",
+    "verify:layout": "node scripts/verify-layout.mjs",
     "test": "node --test \"tests/**/*.test.ts\""
   },
   "devDependencies": {

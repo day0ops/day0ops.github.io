@@ -28,8 +28,12 @@ const filtered = headings.filter((h) => h.depth === 2 || h.depth === 3);
 <style>
   .toc {
     position: sticky;
-    top: 5rem;
+    top: var(--rail-top);
+    max-height: calc(100vh - var(--rail-top) - 24px);
+    overflow-y: auto;
     padding-left: 1.25rem;
+    padding-right: 6px;
+    margin-right: -6px;
     border-left: 1px solid var(--color-border);
     font-size: 0.75rem;
   }

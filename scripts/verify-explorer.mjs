@@ -1,13 +1,14 @@
 // Local smoke test for /agent-identity/: drives the overview and every stack, chapter, variant and
 // step in dist/ in both themes, then checks layout overflow, the drawer, presentation mode and
 // playback.
-import { createServer } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import puppeteer from 'puppeteer';
 import { CHAPTERS } from '../src/explorer/chapters/index.ts';
 import { CAST_NODES, WHICH_FLOW_WHEN, guideRefs } from '../src/explorer/overview.ts';
 import { ALL_STACKS, CLOUDS, DEFAULT_STACK, IDPS } from '../src/explorer/stack.ts';
+import { serveDist } from './lib/serve-dist.mjs';
+import { themedPages } from './lib/themed-pages.mjs';
 
 const DIST = resolve('dist');
 const BAD_TEXT = ['undefined', 'NaN', '[object Object]'];
@@ -26,70 +27,12 @@ const YAML_CAPTION = 'Names and hosts are illustrative.';
 // The player advances every 2400 ms at 1x.
 const STEP_MS_2X = 1200;
 const SLUGS = CHAPTERS.map((c) => c.slug);
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon',
-  '.xml': 'application/xml',
-  '.json': 'application/json',
-  '.txt': 'text/plain',
-  '.woff2': 'font/woff2',
-};
 
 const failures = [];
 const fail = (where, message) => failures.push(`${where}: ${message}`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-function serve(root) {
-  const server = createServer(async (req, res) => {
-    let path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    const file = join(root, normalize(path));
-    if (!file.startsWith(root + sep)) {
-      res.writeHead(403).end();
-      return;
-    }
-    try {
-      const body = await readFile(file);
-      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' });
-      res.end(body);
-    } catch {
-      res.writeHead(404).end('not found');
-    }
-  });
-  return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server)));
-}
-
-/** A page in the given theme that answers third-party requests locally and records errors. */
-async function openPage(browser, theme) {
-  const page = await browser.newPage();
-  await page.setViewport(VIEWPORTS[0]);
-  await page.evaluateOnNewDocument((value) => {
-    localStorage.setItem('day0ops-theme', value);
-    localStorage.setItem('day0ops-analytics-consent', 'denied');
-  }, theme);
-  // Answer third-party requests (fonts, analytics) locally so the run is offline and deterministic.
-  await page.setRequestInterception(true);
-  page.on('request', (req) => {
-    if (new URL(req.url()).hostname === '127.0.0.1') req.continue();
-    else req.respond({ status: 204, body: '' });
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') fail(`console (${theme})`, msg.text());
-  });
-  page.on('pageerror', (err) => fail(`pageerror (${theme})`, err.message));
-  return page;
-}
-
-async function load(page, url, where, theme) {
-  await page.goto(url, { waitUntil: 'load' });
-  const shown = await page.evaluate(() => document.documentElement.dataset.theme);
-  if (shown !== theme) fail(where, `data-theme is "${shown}", expected "${theme}"`);
-}
+const { openPage, load } = themedPages(fail, { viewport: VIEWPORTS[0] });
 
 async function checkUnlisted(browser, url) {
   const page = await openPage(browser, 'dark');
@@ -1185,9 +1128,8 @@ async function checkInteractions(browser, base) {
   await page.close();
 }
 
-const server = await serve(DIST);
-const { port } = server.address();
-const base = `http://127.0.0.1:${port}/agent-identity/`;
+const server = await serveDist(DIST);
+const base = `${server.origin}/agent-identity/`;
 const browser = await puppeteer.launch({ headless: true });
 let checked = 0;
 
@@ -1204,7 +1146,7 @@ try {
   await checkOverviewNav(browser, base);
 } finally {
   await browser.close();
-  server.close();
+  await server.close();
 }
 
 for (const line of failures.slice(0, 50)) console.error(`  FAIL  ${line}`);

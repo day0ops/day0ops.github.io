@@ -1,0 +1,72 @@
+---
+import type { TagCount } from '../lib/posts';
+
+/**
+ * Quiet column listing every tag with its post count.
+ * @prop tags Tag counts in display order.
+ */
+interface Props {
+  tags: TagCount[];
+}
+
+const { tags } = Astro.props;
+---
+
+<aside class="topics" aria-label="Topics">
+  <h2 class="topics-heading">Topics</h2>
+  <ul role="list">
+    {tags.map(({ tag, count }) => (
+      <li>
+        <a href={`/tags/${tag}/`}>{tag}</a>
+        <span class="topics-count">{count}</span>
+      </li>
+    ))}
+  </ul>
+</aside>
+
+<style>
+  .topics {
+    position: sticky;
+    top: var(--rail-top);
+    align-self: start;
+    max-height: calc(100vh - var(--rail-top) - 24px);
+    overflow-y: auto;
+    padding-inline: 6px;
+    margin-inline: -6px;
+    line-height: 1.6;
+  }
+  .topics-heading {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-meta);
+    line-height: 1.6;
+    margin-bottom: 12px;
+  }
+  ul {
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 0;
+  }
+  a {
+    font-size: 0.875rem;
+    color: var(--color-text-body);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  a:hover {
+    color: var(--color-primary);
+    text-decoration: none;
+  }
+  .topics-count {
+    font-family: 'Geist Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--color-meta);
+  }
+</style>
