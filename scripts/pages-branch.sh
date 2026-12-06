@@ -49,12 +49,21 @@ attempt() {
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" RETURN
 
-  if git ls-remote --exit-code --heads "$remote" gh-pages >/dev/null 2>&1; then
-    git clone -q --depth 1 --branch gh-pages --single-branch "$remote" "$work" || return 1
-  else
+  # Start a new history only when git says the branch does not exist. Any other failure
+  # (auth, network) must stop here: a new history would be rejected on every retry.
+  local err
+  err="$(mktemp)"
+  if git clone -q --depth 1 --branch gh-pages --single-branch "$remote" "$work" 2>"$err"; then
+    :
+  elif grep -q "Remote branch gh-pages not found" "$err"; then
     git init -q -b gh-pages "$work" || return 1
     git -C "$work" remote add origin "$remote" || return 1
+  else
+    echo "gh-pages: clone failed: $(cat "$err")" >&2
+    rm -f "$err"
+    return 1
   fi
+  rm -f "$err"
   git -C "$work" config user.name "github-actions[bot]"
   git -C "$work" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
