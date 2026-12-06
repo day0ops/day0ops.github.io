@@ -1,0 +1,116 @@
+<!DOCTYPE html><html lang="en"><head><meta name="robots" content="noindex, nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MCP tool modes in agentgateway: search, code, and code search — day0ops</title><meta name="description" content="How agentgateway's search, code, and code search modes change the tools an MCP agent sees, with an animated walkthrough of the request and token flow."><meta name="robots" content="noindex"><link rel="canonical" href="https://day0ops.com/mcp-tool-modes/"><!-- Open Graph --><meta property="og:title" content="MCP tool modes in agentgateway: search, code, and code search"><meta property="og:description" content="How agentgateway's search, code, and code search modes change the tools an MCP agent sees, with an animated walkthrough of the request and token flow."><meta property="og:image" content="https://day0ops.com/og-image.png"><meta property="og:url" content="https://day0ops.com/mcp-tool-modes/"><meta property="og:type" content="website"><!-- Twitter / X --><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="MCP tool modes in agentgateway: search, code, and code search"><meta name="twitter:description" content="How agentgateway's search, code, and code search modes change the tools an MCP agent sees, with an animated walkthrough of the request and token flow."><meta name="twitter:image" content="https://day0ops.com/og-image.png"><!-- Favicon --><link rel="icon" type="image/svg+xml" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/favicon-32x32.png"><link rel="shortcut icon" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/favicon.ico"><link rel="apple-touch-icon" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/apple-touch-icon.png"><!-- RSS --><link rel="alternate" type="application/rss+xml" title="day0ops" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/rss.xml"><!-- Structured Data --><!-- Fonts --><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><!-- Theme init: apply the saved or OS theme before paint to avoid flash --><script>
+      (function () {
+        var t =
+          localStorage.getItem('day0ops-theme') ||
+          (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script><link rel="stylesheet" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/_astro/mcp-tool-modes.2LudL07O.css"><link rel="stylesheet" href="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/_astro/TopBar.DzTzHILO.css"></head><body><a href="#content-area" class="skip-link">Skip to content</a><div class="topbar" id="topbar" data-astro-cid-nazmfhjt><button class="theme-btn" id="theme-btn" aria-label="Switch to light theme" data-astro-cid-l6lhmie6><!-- Moon: shown in dark mode --><span class="moon-icon" aria-hidden="true" data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M6 .278a.77.77 0 0 1 .08.858 7.208 7.208 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.787.787 0 0 1 .81.316.733.733 0 0 1-.031.893A8.349 8.349 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.752.752 0 0 1 6 .278z" data-astro-cid-l6lhmie6></path></svg></span><!-- Sun: shown in light mode --><span class="sun-icon" aria-hidden="true" hidden data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 1 1 .707.707zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707z" data-astro-cid-l6lhmie6></path></svg></span></button><script>
+  (function () {
+    var THEME_KEY = 'day0ops-theme';
+    var html = document.documentElement;
+
+    function getEffectiveTheme() {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved;
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+
+    function applyTheme(theme) {
+      html.setAttribute('data-theme', theme);
+      var btn = document.getElementById('theme-btn');
+      if (!btn) return;
+      var moon = btn.querySelector('.moon-icon');
+      var sun = btn.querySelector('.sun-icon');
+      if (moon) moon.hidden = theme === 'light';
+      if (sun) sun.hidden = theme === 'dark';
+      btn.setAttribute(
+        'aria-label',
+        theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      );
+    }
+
+    applyTheme(getEffectiveTheme());
+
+    var btn = document.getElementById('theme-btn');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = getEffectiveTheme() === 'light' ? 'dark' : 'light';
+        localStorage.setItem(THEME_KEY, next);
+        applyTheme(next);
+      });
+    }
+  })();
+</script></div><script>
+  (function () {
+    var searchBtn = document.getElementById('topbar-search');
+    if (searchBtn) {
+      searchBtn.addEventListener('click', function () {
+        document.dispatchEvent(new CustomEvent('day0ops:search-open'));
+      });
+    }
+  })();
+</script><main class="wrap" id="content-area"><header class="intro"><div><h1>What your agent sees in search, code, and code search modes</h1><p class="lede">agentgateway can reshape the tools an MCP backend exposes. Each mode changes two things: how much tool description the model reads on every turn, and whether tool calls go one by one through the model or run as a script inside the gateway. Pick a mode, then follow one task from the first <code>tools/list</code> to the final answer.</p></div><p class="task">The task in every mode <strong>“Which open pull requests in agentgateway/agentgateway have failing checks?”</strong> Three MCP servers sit behind one gateway backend: GitHub with 41 tools, Jira with 24, and Slack with 12. That is 77 tools the agent could use.</p></header><section class="stage" aria-label="Animated request and token flow"><div class="modes" role="group" aria-label="Tool mode"><button data-mode="standard" aria-pressed="false">Standard<small>Baseline: every tool, as is</small></button><button data-mode="search" aria-pressed="true">Search<small><code>get_tool</code> and <code>invoke_tool</code></small></button><button data-mode="code" aria-pressed="false">Code<small>One <code>run_code</code> tool with a full API</small></button><button data-mode="codeSearch" aria-pressed="false">Code search<small><code>get_tool</code> and <code>run_code</code></small></button></div><div class="canvas-wrap" role="region" aria-label="Diagram"><canvas id="stage" role="img" aria-label="Animated diagram of the model context window, the agent harness, agentgateway, and three upstream MCP servers. The step descriptions below the diagram narrate the same flow."></canvas></div><div class="controls"><button class="btn" id="prev" aria-label="Previous step"><svg viewBox="0 0 16 16"><path d="M10.5 2.5 4.5 8l6 5.5z"></path></svg>Back</button><button class="btn primary" id="play"><svg viewBox="0 0 16 16"><path d="M4 2.5v11L13 8z"></path></svg><span>Play</span></button><button class="btn" id="next" aria-label="Next step">Next<svg viewBox="0 0 16 16"><path d="M5.5 2.5 11.5 8l-6 5.5z"></path></svg></button><button class="btn" id="restart">Restart</button><span class="sep" aria-hidden="true"></span><label class="field">Speed<select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label class="toggle" id="missWrap"><input type="checkbox" id="miss"> Include a lookup miss</label><div class="legend" role="group" aria-label="Legend"><span><i style="background:var(--prompt)"></i>Prompt and answer</span><span><i style="background:var(--defs)"></i>Tool definitions</span><span><i style="background:var(--call)"></i>Tool calls</span><span><i style="background:var(--code)"></i>Code from the model</span><span><i style="background:var(--result)"></i>Tool results</span></div></div><dl class="stats" aria-live="off"><div><dt>Context now</dt><dd id="st-ctx">0</dd></div><div><dt>Upfront tool definitions</dt><dd id="st-upfront">0</dd></div><div><dt>Input tokens, all turns</dt><dd id="st-proc">0</dd></div><div><dt>Model turns</dt><dd id="st-turns">0</dd></div><div><dt>Tool output sent to model</dt><dd id="st-out">0</dd></div><div><dt>Upstream tool calls</dt><dd id="st-up">0</dd></div></dl></section><section class="walk"><nav aria-label="Steps"><h2>Steps</h2><ol id="steps"></ol></nav><article id="inspector"></article><p class="visually-hidden" id="stepStatus" role="status"></p></section><section class="section" id="compare"><h2>Same task, four modes</h2><p class="intro-p">Every mode makes the same six upstream calls. What changes is how much the model reads to get there and how much raw data it has to wade through. Input tokens add up across turns because the harness sends the whole context to the model each time.</p><div class="table-scroll"><table class="compare"><thead><tr><th>Mode</th><th>Upfront tool definitions</th><th>Peak context</th><th>Input tokens, all turns</th><th>Model turns</th><th>Tool output sent to model</th></tr></thead><tbody id="compareBody"></tbody></table></div><p class="note">Without the optional lookup miss. Prompt caching lowers the price of repeated input, but the model still has to fit and attend to every token in the window.</p></section><section class="section"><h2>At a glance</h2><div class="table-scroll"><table class="glance" id="glance"><thead><tr><th></th><th data-col="standard">Standard</th><th data-col="search">Search</th><th data-col="code">Code</th><th data-col="codeSearch">Code search</th></tr></thead><tbody><tr><th>Tools the model sees</th><td data-col="standard">Every allowed upstream tool, prefixed by target</td><td data-col="search"><code>get_tool</code>, <code>invoke_tool</code></td><td data-col="code"><code>run_code</code></td><td data-col="codeSearch"><code>get_tool</code>, <code>run_code</code></td></tr><tr><th>Tool definitions</th><td data-col="standard">Full JSON schemas, all upfront</td><td data-col="search">Names upfront, JSON schema on demand from <code>get_tool</code></td><td data-col="code">TypeScript API for every tool, upfront in the <code>run_code</code> description</td><td data-col="codeSearch">Names upfront, TypeScript signature on demand from <code>get_tool</code></td></tr><tr><th>Who makes upstream calls</th><td data-col="standard">The model, one tool call each</td><td data-col="search">The model, through <code>invoke_tool</code></td><td data-col="code">A script the model wrote, running in the gateway sandbox</td><td data-col="codeSearch">A script the model wrote, running in the gateway sandbox</td></tr><tr><th>What returns to the model</th><td data-col="standard">Every raw result</td><td data-col="search">Every raw result</td><td data-col="code">Only the script's final value</td><td data-col="codeSearch">Only the script's final value</td></tr><tr><th>Upfront cost grows with</th><td data-col="standard">Number of tools times schema size</td><td data-col="search">Number of tools times name length</td><td data-col="code">Number of tools times signature size</td><td data-col="codeSearch">Number of tools times name length</td></tr><tr><th>Extra round trips</th><td data-col="standard">None</td><td data-col="search">One <code>get_tool</code> per tool the model has not looked up yet</td><td data-col="code">None, and many calls can share one turn</td><td data-col="codeSearch">Lookups before the first script, then many calls per turn</td></tr><tr><th>Good fit</th><td data-col="standard">Small catalogs, or clients that need native tool names</td><td data-col="search">Large catalogs where tasks need one or two calls</td><td data-col="code">Modest catalogs with multi-step data work</td><td data-col="codeSearch">Large catalogs with multi-step data work</td></tr></tbody></table></div></section><section class="section"><h2>Upfront context as the catalog grows</h2><p class="intro-p">This is the tool description the model reads before it does anything, and again on every turn. Search and code search only list names upfront, so they stay nearly flat as you add servers.</p><div class="calc"><div><label for="nTools">Tools behind the backend</label><output id="nToolsOut">77</output><input type="range" id="nTools" min="10" max="500" step="1" value="77"><label for="schemaSize">Average JSON schema per tool</label><output id="schemaOut">420 tokens</output><input type="range" id="schemaSize" min="120" max="1000" step="10" value="420"><p class="note">Estimates. TypeScript signatures are modeled at about 55% of the JSON schema size and a tool name at about 7 tokens.</p></div><div class="rows" id="calcRows"></div></div></section><section class="section"><h2>Inside the code mode sandbox</h2><p class="intro-p">Code and code search modes run the model's JavaScript in the gateway, not on the agent's machine. The sandbox can only reach the outside world through the tool functions the gateway installs.</p><dl class="facts"><div><dt>A fresh runtime per call</dt><dd>Each <code>run_code</code> call gets a new QuickJS runtime on a worker thread. Nothing carries over between calls, so a script cannot leave state behind for the next one.</dd></div><div><dt>What a script can reach</dt><dd>Only the tool functions. Built-ins are limited to <code>Promise</code>, <code>JSON</code>, <code>RegExp</code>, and <code>eval</code>. There is no network, filesystem, timers, or module loading.</dd></div><div><dt>Tool names become functions</dt><dd>Characters that are not valid in JavaScript identifiers become <code>_</code>, a leading digit gets a <code>_</code> prefix, and collisions get <code>_2</code>, <code>_3</code>. So <code>123-ping</code> becomes <code>_123_ping</code>, and <code>books.fetch</code> with <code>books_fetch</code> become <code>books_fetch</code> and <code>books_fetch_2</code>.</dd></div><div><dt>What a function returns</dt><dd><code>structuredContent</code> when the server sends it, otherwise a single text block parsed as JSON, otherwise the plain text. A tool error rejects the promise, so <code>try</code>/<code>catch</code> works.</dd></div><div><dt>What comes back to the model</dt><dd><code>{&quot;success&quot;: value}</code> with the script's final expression, or <code>{&quot;error&quot;: {&quot;message&quot;, &quot;diagnostic&quot;}}</code>. Compile errors include the source in <code>diagnostic</code> so the model can fix the script and retry.</dd></div><div><dt>Limits per execution</dt><dd><table class="limits"><tr><th scope="row"><code>timeout</code>: wall clock, including time waiting on upstream servers</th><td>60s default</td></tr><tr><th scope="row"><code>cpuTimeout</code>: time spent running JavaScript</th><td>1s default</td></tr><tr><th scope="row">Tool calls</th><td>20</td></tr><tr><th scope="row">Heap memory</th><td>4 MiB</td></tr><tr><th scope="row">Stack</th><td>256 KiB</td></tr></table></dd></div></dl></section><section class="section"><h2>Policy works the same in every mode</h2><p class="intro-p">The meta tools are a different interface to the same upstream tools, not a way around policy.</p><ul class="policy"><li><strong>Discovery is filtered</strong> Tools that RBAC hides never appear in <code>tools/list</code>, in the name list inside <code>get_tool</code>, in lookups, or as sandbox functions.</li><li><strong><code>invoke_tool</code> becomes a normal call</strong> The gateway unwraps it into a regular <code>tools/call</code> for the real tool, so authorization, guardrails, logs, and traces all see the real tool name.</li><li><strong>Every sandbox call is checked</strong> Each function call inside <code>run_code</code> is authorized on its own and runs request and response guardrails, exactly like a direct call.</li><li><strong>Tool lists are cached per session</strong> The first lookup or script in a session fetches each server's tool list once. Later lookups are answered from memory. With <code>failureMode: FailOpen</code>, a server that fails during that fetch is skipped instead of failing the request.</li></ul></section><section class="section" id="config"><h2>Turn it on</h2><div class="cfg-grid"><div class="cfg"><div class="cfg-tabs" role="group" aria-label="Configuration format"><button data-cfg="k8s" aria-pressed="true">Kubernetes</button><button data-cfg="local" aria-pressed="false">Standalone config</button></div><pre><code id="cfgCode"></code></pre></div><div><p class="intro-p" id="cfgNote"></p><p class="note">The mode is set per MCP backend, so you can run different modes for different agents or routes. <code>codeMode</code> (Kubernetes) and <code>codeModeSettings</code> (standalone) are only valid with code or code search.</p></div></div></section><footer><p>Token counts in the animation and tables are estimates for this example: 77 tools across three servers and five open pull requests. Real numbers depend on your servers' schemas, the size of their results, and the model's tokenizer.</p><p>Keyboard: Space plays or pauses, the left and right arrows step, and 1 to 4 switch modes.</p></footer></main><!-- gtag.js base snippet — loaded async but does NOT fire until consent granted --><script>(function(){const ga4Id = "G-XXXXXXXXXX";
+const adsId = "AW-XXXXXXXXXX";
+
+  window.dataLayer = window.dataLayer || [];
+  function gtag() {
+    dataLayer.push(arguments);
+  }
+  gtag('js', new Date());
+
+  gtag('consent', 'default', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+  });
+
+  var CONSENT_KEY = 'day0ops-analytics-consent';
+
+  function loadGtag() {
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ga4Id;
+    document.head.appendChild(s);
+  }
+
+  function grantConsent() {
+    gtag('consent', 'update', { analytics_storage: 'granted', ad_storage: 'granted' });
+    gtag('config', ga4Id);
+    gtag('config', adsId);
+  }
+
+  var stored = localStorage.getItem(CONSENT_KEY);
+  if (stored === 'granted') {
+    loadGtag();
+    grantConsent();
+  }
+
+  window.__analyticsConsent = { grant: grantConsent, loadGtag: loadGtag };
+})();</script><!-- Cookie banner: visibility set client-side to avoid build-time localStorage access --><!-- Starts hidden; the is:inline script below shows it if no decision has been stored --><div class="cookie-banner" id="cookie-banner" role="dialog" aria-modal="true" aria-label="Cookie consent" style="display: none" data-astro-cid-hq3mgpmn><p class="cookie-text" data-astro-cid-hq3mgpmn>This site uses Google Analytics and Ads to understand traffic. No personal data is sold.</p><div class="cookie-actions" data-astro-cid-hq3mgpmn><button class="cookie-btn cookie-btn--accept" id="cookie-accept" data-astro-cid-hq3mgpmn>Accept</button><button class="cookie-btn cookie-btn--decline" id="cookie-decline" data-astro-cid-hq3mgpmn>Decline</button></div></div><script>
+  (function () {
+    var KEY = 'day0ops-analytics-consent';
+    var banner = document.getElementById('cookie-banner');
+    var accept = document.getElementById('cookie-accept');
+    var decline = document.getElementById('cookie-decline');
+
+    if (!banner) return;
+
+    // Show banner only if no decision has been made yet
+    var stored = localStorage.getItem(KEY);
+    if (!stored) banner.style.display = 'flex';
+
+    accept.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'granted');
+      banner.style.display = 'none';
+      if (window.__analyticsConsent) {
+        window.__analyticsConsent.loadGtag();
+        window.__analyticsConsent.grant();
+      }
+    });
+
+    decline.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'denied');
+      banner.style.display = 'none';
+    });
+  })();
+</script></body></html><script type="module" src="/pr-preview/87df23a0cfa4b2139d4af5e19db308b3/_astro/mcp-tool-modes.astro_astro_type_script_index_0_lang.BH2j3fjG.js"></script>
