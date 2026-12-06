@@ -1,23 +1,23 @@
 ---
 import { formatPostDate } from '../lib/posts';
 
+/**
+ * Date and tag row shown under a post title.
+ * @prop date The post date.
+ * @prop tags Tags rendered as links to their tag pages; the tag group is omitted when empty.
+ * @slot Content rendered at the start of the date group, before the calendar icon.
+ */
 interface Props {
   date: Date;
   tags: string[];
 }
 
-/**
- * Date and tag row shown under a post title.
- * @prop date The post date.
- * @prop tags Tags rendered as links to their tag pages; the tag group is omitted when empty.
- * @slot Content rendered before the date.
- */
 const { date, tags } = Astro.props;
 ---
 
 <div class="post-meta">
-  <slot />
   <span class="post-meta-group">
+    <slot />
     <svg
       width="14"
       height="14"

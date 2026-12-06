@@ -1,5 +1,6 @@
-// Local smoke test for the landing, category and tag page layouts: serves dist/ and checks the post
-// list, the Topics column, overflow and meta contrast at desktop, tablet and phone widths in both themes.
+// Local smoke test for the landing, category, tag and article layouts: serves dist/ and checks the post
+// list, the Topics column, the article column, overflow and meta contrast at desktop, tablet and phone
+// widths in both themes.
 import { resolve } from 'node:path';
 import puppeteer from 'puppeteer';
 import { serveDist } from './lib/serve-dist.mjs';
@@ -8,6 +9,8 @@ const DIST = resolve('dist');
 const THEMES = ['light', 'dark'];
 const DESKTOP = { width: 1440, height: 900 };
 const TABLET = { width: 1000, height: 800 };
+const NARROW_DESKTOP = { width: 1150, height: 800 };
+const MIN_NARROW_MEASURE = 480;
 const PHONE = { width: 390, height: 844 };
 
 const failures = [];
@@ -23,7 +26,7 @@ async function openPage(browser, theme) {
   await page.setRequestInterception(true);
   page.on('request', (req) => {
     if (new URL(req.url()).hostname === '127.0.0.1') req.continue();
-    else req.respond({ status: 204, body: '' });
+    else req.respond({ status: 204, headers: { 'access-control-allow-origin': '*' }, body: '' });
   });
   page.on('console', (msg) => {
     if (msg.type() === 'error') fail(`console (${theme})`, msg.text());
@@ -259,6 +262,112 @@ async function checkListPages(browser, origin, theme) {
   await page.close();
 }
 
+const ARTICLES = ['/blog/istio-ambient-mesh/', '/blog/kubernetes-gateway-api/'];
+const MAX_MEASURE = 720;
+const MIN_TOC_GAP = 40;
+const LONG_TOC_ARTICLE = '/blog/kubernetes-gateway-api/';
+const SHORT_DESKTOP = { width: 1440, height: 600 };
+
+/** Prose images and tables that extend past the article column without a scrollable ancestor inside it. */
+function findOverflowingMedia(page) {
+  return page.evaluate(() => {
+    const article = document.querySelector('.post-article');
+    if (!article) return [];
+    const limit = article.getBoundingClientRect().right;
+    const scrolls = (el) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX);
+    const contained = (el) => {
+      for (let node = el.parentElement; node && node !== article; node = node.parentElement) {
+        if (scrolls(node) && node.getBoundingClientRect().right <= limit) return true;
+      }
+      return false;
+    };
+    return [...article.querySelectorAll('.prose img, .prose table')]
+      .filter((el) => el.getBoundingClientRect().right > limit + 0.5 && !contained(el))
+      .map((el) => el.tagName.toLowerCase());
+  });
+}
+
+async function checkArticles(browser, origin, theme) {
+  const page = await openPage(browser, theme);
+
+  for (const path of ARTICLES) {
+    await page.setViewport(DESKTOP);
+    let where = `${path} 1440 (${theme})`;
+    await load(page, origin + path, where, theme);
+    const article = await rect(page, '.post-article');
+    const toc = await rect(page, '.post-toc');
+    if (!article) fail(where, 'no .post-article found');
+    else if (article.width > MAX_MEASURE) {
+      fail(where, `.post-article is ${article.width}px wide, expected <= ${MAX_MEASURE}`);
+    }
+    if (!toc?.visible) fail(where, '.post-toc is not visible');
+    else if (article && toc.left < article.right + MIN_TOC_GAP) {
+      fail(
+        where,
+        `.post-toc is ${toc.left - article.right}px from the article, expected >= ${MIN_TOC_GAP}`,
+      );
+    }
+    const fontSize = await page.evaluate(() => {
+      const p = document.querySelector('.prose p');
+      return p && getComputedStyle(p).fontSize;
+    });
+    if (fontSize !== '17px') fail(where, `first .prose p is ${fontSize}, expected 17px`);
+    await checkLandmarks(page, where);
+    const metas = await page.$$eval('.post-meta', (els) =>
+      els.map((el) => !!el.closest('.post-header')),
+    );
+    if (metas.length !== 1 || !metas[0])
+      fail(where, 'expected exactly one .post-meta, inside .post-header');
+    const ratio = await contrast(page, '.post-header .post-meta');
+    if (ratio < 4.5)
+      fail(where, `.post-header .post-meta contrast is ${ratio.toFixed(2)}, expected >= 4.5`);
+    const overflowing = await findOverflowingMedia(page);
+    if (overflowing.length > 0)
+      fail(where, `${overflowing.join(', ')} extend past the article column`);
+
+    await page.setViewport(NARROW_DESKTOP);
+    where = `${path} 1150 (${theme})`;
+    await load(page, origin + path, where, theme);
+    const narrowArticle = await rect(page, '.post-article');
+    const narrowToc = await rect(page, '.post-toc');
+    if (!narrowToc?.visible) fail(where, '.post-toc is not visible');
+    else if (narrowArticle && narrowToc.left < narrowArticle.right + MIN_TOC_GAP) {
+      fail(where, `.post-toc is ${narrowToc.left - narrowArticle.right}px from the article`);
+    }
+    if (narrowArticle && narrowArticle.width < MIN_NARROW_MEASURE) {
+      fail(
+        where,
+        `.post-article is ${narrowArticle.width}px wide, expected >= ${MIN_NARROW_MEASURE}`,
+      );
+    }
+    await noSidewaysScroll(page, where);
+
+    await page.setViewport(TABLET);
+    where = `${path} 1000 (${theme})`;
+    await load(page, origin + path, where, theme);
+    if ((await rect(page, '.post-toc'))?.visible) fail(where, '.post-toc should be hidden');
+    await noSidewaysScroll(page, where);
+
+    await page.setViewport(PHONE);
+    where = `${path} 390 (${theme})`;
+    await load(page, origin + path, where, theme);
+    await noSidewaysScroll(page, where);
+    await fillWithLongWord(page, ['.post-title', '.post-header .post-meta a', '.prose p']);
+    await noSidewaysScroll(page, `${where} long words`);
+  }
+
+  await page.setViewport(SHORT_DESKTOP);
+  const where = `${LONG_TOC_ARTICLE} 1440x600 (${theme})`;
+  await load(page, origin + LONG_TOC_ARTICLE, where, theme);
+  const toc = await rect(page, '.toc');
+  if (!toc?.visible) fail(where, '.toc is not visible');
+  else if (toc.bottom > SHORT_DESKTOP.height) {
+    fail(where, `.toc ends at ${toc.bottom}px, below the ${SHORT_DESKTOP.height}px window`);
+  }
+
+  await page.close();
+}
+
 const server = await serveDist(DIST);
 const browser = await puppeteer.launch({ headless: true });
 
@@ -266,6 +375,7 @@ try {
   for (const theme of THEMES) {
     await checkLanding(browser, `${server.origin}/`, theme);
     await checkListPages(browser, server.origin, theme);
+    await checkArticles(browser, server.origin, theme);
   }
 } finally {
   await browser.close();
