@@ -189,6 +189,21 @@ function findOverflowingMedia(page) {
   }, OVERFLOW_TOLERANCE);
 }
 
+/** Counts prose table cells that lack a visible border on any side. */
+function countBorderlessCells(page) {
+  return page.$$eval(
+    '.prose table th, .prose table td',
+    (cells) =>
+      cells.filter((cell) => {
+        const style = getComputedStyle(cell);
+        return ['Top', 'Right', 'Bottom', 'Left'].some(
+          (side) =>
+            style[`border${side}Style`] === 'none' || parseFloat(style[`border${side}Width`]) === 0,
+        );
+      }).length,
+  );
+}
+
 async function checkLanding(browser, origin, theme) {
   const page = await openPage(browser, theme);
   const url = `${origin}/`;
@@ -316,6 +331,8 @@ async function checkArticles(browser, origin, theme) {
     const overflowing = await findOverflowingMedia(page);
     if (overflowing.length > 0)
       fail(where, `${overflowing.join(', ')} extend past the article column`);
+    const borderless = await countBorderlessCells(page);
+    if (borderless > 0) fail(where, `${borderless} table cell(s) lack a border on some side`);
 
     where = await visit(page, origin + path, NARROW_DESKTOP, theme);
     const narrowArticle = await rect(page, '.post-article');
