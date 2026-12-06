@@ -1,5 +1,5 @@
-// Local smoke test for the landing page layout: serves dist/ and checks the post list, the Topics
-// column, overflow and meta contrast at desktop, tablet and phone widths in both themes.
+// Local smoke test for the landing, category and tag page layouts: serves dist/ and checks the post
+// list, the Topics column, overflow and meta contrast at desktop, tablet and phone widths in both themes.
 import { resolve } from 'node:path';
 import puppeteer from 'puppeteer';
 import { serveDist } from './lib/serve-dist.mjs';
@@ -220,11 +220,53 @@ async function checkLanding(browser, base, theme) {
   await page.close();
 }
 
+const LIST_PAGES = ['/categories/cloud-native/', '/tags/kubernetes/'];
+const EMPTY_PAGE = '/categories/tinkering/';
+
+async function checkListPages(browser, origin, theme) {
+  const page = await openPage(browser, theme);
+
+  await page.setViewport(DESKTOP);
+  for (const path of LIST_PAGES) {
+    const where = `${path} 1440 (${theme})`;
+    await load(page, origin + path, where, theme);
+    const items = await page.$$('.post-item');
+    if (items.length < 1) fail(where, 'no .post-item found');
+    if (!(await rect(page, '.topics'))?.visible) fail(where, '.topics is not visible');
+    await checkLandmarks(page, where);
+    const heading = await rect(page, 'h1');
+    const first = await rect(page, '.post-item');
+    if (!heading) fail(where, 'no h1 found');
+    else if (first && heading.bottom > first.top) fail(where, 'h1 is not above the first post');
+    const rows = await page.$$('.post-row');
+    if (rows.length > 0) fail(where, `${rows.length} .post-row element(s) still render`);
+  }
+
+  const emptyWhere = `${EMPTY_PAGE} 1440 (${theme})`;
+  await load(page, origin + EMPTY_PAGE, emptyWhere, theme);
+  if (!(await rect(page, '.empty-state'))?.visible) fail(emptyWhere, '.empty-state is not visible');
+  if (!(await rect(page, '.topics'))?.visible) fail(emptyWhere, '.topics is not visible');
+  const emptyItems = await page.$$('.post-item');
+  if (emptyItems.length > 0) fail(emptyWhere, `${emptyItems.length} .post-item(s) render`);
+
+  await page.setViewport(PHONE);
+  for (const path of [...LIST_PAGES, EMPTY_PAGE]) {
+    const where = `${path} 390 (${theme})`;
+    await load(page, origin + path, where, theme);
+    await noSidewaysScroll(page, where);
+  }
+
+  await page.close();
+}
+
 const server = await serveDist(DIST);
 const browser = await puppeteer.launch({ headless: true });
 
 try {
-  for (const theme of THEMES) await checkLanding(browser, `${server.origin}/`, theme);
+  for (const theme of THEMES) {
+    await checkLanding(browser, `${server.origin}/`, theme);
+    await checkListPages(browser, server.origin, theme);
+  }
 } finally {
   await browser.close();
   await server.close();

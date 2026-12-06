@@ -2,9 +2,10 @@
 import { getCollection } from 'astro:content';
 import BlogPost from '../../layouts/BlogPost.astro';
 import { countTags } from '../../lib/posts';
-import PostRow from '../../components/PostRow.astro';
+import PostIndex from '../../components/PostIndex.astro';
 import { categories, type CategoryKey } from '../../config/categories';
 
+/** Returns one static route per configured category. */
 export async function getStaticPaths() {
   return Object.keys(categories).map((category) => ({
     params: { category },
@@ -25,13 +26,13 @@ const posts = allPosts
   .filter((p) => p.data.tags.some((t) => categoryData.tags.some((tag) => tag === t.toLowerCase())))
   .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
 
-// Build nav tag list
+// Tag counts across all posts for the side nav and the Topics column
 const allTags = countTags(allPosts);
 ---
 
 <BlogPost title={categoryData.title} description={categoryData.description} tags={allTags}>
-  <main class="category-main">
-    <div class="category-content">
+  <PostIndex {posts} tags={allTags}>
+    <div class="category-intro">
       <div class={`category-header category-header--${categoryData.color}`}>
         <h1 class="category-title">{categoryData.title}</h1>
         <p class="category-subtitle">{categoryData.subtitle}</p>
@@ -40,25 +41,13 @@ const allTags = countTags(allPosts);
       <p class="category-count">
         {posts.length} post{posts.length !== 1 ? 's' : ''}
       </p>
-      {posts.length === 0 ? (
-        <p class="empty-state">No posts yet.</p>
-      ) : (
-        <div class="post-list">
-          {posts.map((post) => (
-            <PostRow post={post} />
-          ))}
-        </div>
-      )}
     </div>
-  </main>
+  </PostIndex>
 </BlogPost>
 
 <style>
-  .category-main {
-    padding: 2rem 1.5rem;
-  }
-  .category-content {
-    max-width: 680px;
+  .category-intro {
+    margin-bottom: 40px;
   }
 
   .category-header {
@@ -115,11 +104,5 @@ const allTags = countTags(allPosts);
   .category-count {
     font-size: 0.875rem;
     color: var(--color-muted);
-    margin-bottom: 1.5rem;
-  }
-
-  .empty-state {
-    color: var(--color-muted);
-    font-style: italic;
   }
 </style>

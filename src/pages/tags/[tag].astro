@@ -2,8 +2,9 @@
 import { getCollection } from 'astro:content';
 import BlogPost from '../../layouts/BlogPost.astro';
 import { countTags } from '../../lib/posts';
-import PostRow from '../../components/PostRow.astro';
+import PostIndex from '../../components/PostIndex.astro';
 
+/** Returns one static route per tag used by a published post, with that tag's posts newest first. */
 export async function getStaticPaths() {
   const posts = await getCollection('blog', (p) => !p.data.draft);
   const tagSet = new Set(posts.flatMap((p) => p.data.tags));
@@ -20,37 +21,25 @@ export async function getStaticPaths() {
 
 const { tag, posts } = Astro.props;
 
-// Build nav tag list
+// Tag counts across all posts for the side nav and the Topics column
 const allPosts = await getCollection('blog', (p) => !p.data.draft);
 const allTags = countTags(allPosts);
 ---
 
 <BlogPost title={`#${tag}`} description={`Posts tagged #${tag} on day0ops`} tags={allTags}>
-  <main class="tag-main">
-    <div class="tag-content">
+  <PostIndex {posts} tags={allTags}>
+    <div class="tag-intro">
       <h1 class="tag-heading">#{tag}</h1>
       <p class="tag-count-label">
         {posts.length} post{posts.length !== 1 ? 's' : ''}
       </p>
-      {posts.length === 0 ? (
-        <p class="empty-state">No posts yet.</p>
-      ) : (
-        <div class="post-list">
-          {posts.map((post) => (
-            <PostRow post={post} />
-          ))}
-        </div>
-      )}
     </div>
-  </main>
+  </PostIndex>
 </BlogPost>
 
 <style>
-  .tag-main {
-    padding: 2rem 1.5rem;
-  }
-  .tag-content {
-    max-width: 680px;
+  .tag-intro {
+    margin-bottom: 40px;
   }
   .tag-heading {
     font-size: 1.75rem;
@@ -61,10 +50,5 @@ const allTags = countTags(allPosts);
   .tag-count-label {
     font-size: 0.875rem;
     color: var(--color-muted);
-    margin-bottom: 1.5rem;
-  }
-  .empty-state {
-    color: var(--color-muted);
-    font-style: italic;
   }
 </style>
