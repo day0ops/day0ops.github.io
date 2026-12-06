@@ -8,6 +8,7 @@ import { CHAPTERS } from '../src/explorer/chapters/index.ts';
 import { CAST_NODES, WHICH_FLOW_WHEN, guideRefs } from '../src/explorer/overview.ts';
 import { ALL_STACKS, CLOUDS, DEFAULT_STACK, IDPS } from '../src/explorer/stack.ts';
 import { serveDist } from './lib/serve-dist.mjs';
+import { themedPages } from './lib/themed-pages.mjs';
 
 const DIST = resolve('dist');
 const BAD_TEXT = ['undefined', 'NaN', '[object Object]'];
@@ -31,32 +32,7 @@ const failures = [];
 const fail = (where, message) => failures.push(`${where}: ${message}`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** A page in the given theme that answers third-party requests locally and records errors. */
-async function openPage(browser, theme) {
-  const page = await browser.newPage();
-  await page.setViewport(VIEWPORTS[0]);
-  await page.evaluateOnNewDocument((value) => {
-    localStorage.setItem('day0ops-theme', value);
-    localStorage.setItem('day0ops-analytics-consent', 'denied');
-  }, theme);
-  // Answer third-party requests (fonts, analytics) locally so the run is offline and deterministic.
-  await page.setRequestInterception(true);
-  page.on('request', (req) => {
-    if (new URL(req.url()).hostname === '127.0.0.1') req.continue();
-    else req.respond({ status: 204, body: '' });
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') fail(`console (${theme})`, msg.text());
-  });
-  page.on('pageerror', (err) => fail(`pageerror (${theme})`, err.message));
-  return page;
-}
-
-async function load(page, url, where, theme) {
-  await page.goto(url, { waitUntil: 'load' });
-  const shown = await page.evaluate(() => document.documentElement.dataset.theme);
-  if (shown !== theme) fail(where, `data-theme is "${shown}", expected "${theme}"`);
-}
+const { openPage, load } = themedPages(fail, { viewport: VIEWPORTS[0] });
 
 async function checkUnlisted(browser, url) {
   const page = await openPage(browser, 'dark');
