@@ -1,5 +1,6 @@
 ---
 import type { CollectionEntry } from 'astro:content';
+import { formatPostDate } from '../lib/posts';
 
 /** Shows up to three published articles related to post, using recent posts when no tags match. */
 interface Props {
@@ -35,12 +36,7 @@ const heading = matches.length ? 'Related posts' : 'More from the blog';
       {recommendations.map(({ post: related }) => (
         <a class="related-post" href={`/blog/${related.id}/`}>
           <time datetime={related.data.date.toISOString()}>
-            {related.data.date.toLocaleDateString('en-NZ', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-              timeZone: 'UTC',
-            })}
+            {formatPostDate(related.data.date)}
           </time>
           <h3>{related.data.title}</h3>
           <p>{related.data.description}</p>
@@ -63,7 +59,7 @@ const heading = matches.length ? 'Related posts' : 'More from the blog';
   }
   .related-list {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 1rem;
   }
   .related-post {

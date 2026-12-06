@@ -1,0 +1,63 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { byPopularity, type TagCount } from '../lib/posts';
+import PostList from './PostList.astro';
+import Topics from './Topics.astro';
+
+/**
+ * Main column with the post list and a Topics column beside it.
+ * @prop posts Posts in display order.
+ * @prop tags Tag counts; ordered by popularity here.
+ * @slot Content rendered above the list.
+ */
+interface Props {
+  posts: CollectionEntry<'blog'>[];
+  tags: TagCount[];
+}
+
+const { posts, tags } = Astro.props;
+---
+
+<div class="post-index">
+  <main class="post-index-main">
+    <slot />
+    {posts.length > 0 ? <PostList posts={posts} /> : <p class="empty-state">No posts yet.</p>}
+  </main>
+  <Topics tags={byPopularity(tags)} />
+</div>
+
+<style>
+  .post-index {
+    max-width: var(--width-index);
+    margin: 0 auto;
+    padding: 56px 32px 96px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--width-rail);
+    gap: 72px;
+  }
+
+  .post-index-main {
+    overflow-wrap: anywhere;
+  }
+
+  .empty-state {
+    color: var(--color-meta);
+    font-style: italic;
+  }
+
+  @media (max-width: 1099px) {
+    .post-index {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: calc(var(--measure-prose) + 64px);
+    }
+    .post-index :global(.topics) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .post-index {
+      padding: 28px 16px 64px;
+    }
+  }
+</style>

@@ -1,8 +1,9 @@
 ---
 import { getCollection, render } from 'astro:content';
 import BlogPost from '../../layouts/BlogPost.astro';
+import { countTags } from '../../lib/posts';
 import SeverityDot from '../../components/SeverityDot.astro';
-import TagBadge from '../../components/TagBadge.astro';
+import PostMeta from '../../components/PostMeta.astro';
 import TableOfContents from '../../components/TableOfContents.astro';
 import Comments from '../../components/Comments.astro';
 import SharePost from '../../components/SharePost.astro';
@@ -20,20 +21,11 @@ export async function getStaticPaths() {
 
 const { post } = Astro.props;
 const { title, date, description, tags, severity, comments = true } = post.data;
-const formattedDate = date.toISOString().slice(0, 10);
 const articleURL = new URL(`/blog/${post.id}/`, Astro.site).href;
 
 // Build tags for SideNav (all posts)
 const allPosts = await getCollection('blog', (p) => !p.data.draft);
-const tagCounts: Record<string, number> = {};
-allPosts.forEach((p) =>
-  p.data.tags.forEach((t) => {
-    tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-  }),
-);
-const allTags = Object.entries(tagCounts)
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([tag, count]) => ({ tag, count }));
+const allTags = countTags(allPosts);
 
 const { Content, headings } = await render(post);
 
@@ -69,41 +61,25 @@ const articleSchema = {
 
 <BlogPost {title} {description} ogType="article" tags={allTags} structuredData={articleSchema}>
   <div class="post-layout">
-    <article class="post-article">
-      <header class="post-header">
-        <div class="post-header-meta">
-          <SeverityDot {severity} />
-          <time datetime={formattedDate} class="post-date">
-            {formattedDate}
-          </time>
+    <main class="post-article">
+      <article>
+        <header class="post-header">
+          <h1 class="post-title">{title}</h1>
+          <p class="post-description">{description}</p>
+          <PostMeta {date} {tags}>
+            <SeverityDot {severity} />
+          </PostMeta>
+        </header>
+        <div class="post-body prose">
+          <Content />
         </div>
-        <h1 class="post-title">{title}</h1>
-        <p class="post-description">{description}</p>
-        {tags.length > 0 && (
-          <nav class="post-tags" aria-label="Post tags">
-            <span class="post-tags-label">Tags</span>
-            {tags.map((tag) => (
-              <TagBadge {tag} />
-            ))}
-          </nav>
-        )}
-      </header>
-      <div class="post-body prose">
-        <Content />
-      </div>
-      <footer class="post-footer">
-        {tags.length > 0 && (
-          <nav class="post-tags" aria-label="Post topics">
-            {tags.map((tag) => (
-              <TagBadge {tag} />
-            ))}
-          </nav>
-        )}
-        <SharePost {title} {description} url={articleURL} />
-      </footer>
-      <RelatedPosts {post} posts={allPosts} />
-      <Comments enabled={comments} />
-    </article>
+        <footer class="post-footer">
+          <SharePost {title} {description} url={articleURL} />
+        </footer>
+        <RelatedPosts {post} posts={allPosts} />
+        <Comments enabled={comments} />
+      </article>
+    </main>
     <aside class="post-toc" aria-label="Table of contents">
       <TableOfContents {headings} />
     </aside>
@@ -113,100 +89,98 @@ const articleSchema = {
 <style>
   .post-layout {
     display: flex;
-    justify-content: space-between;
-    padding: 2rem 1.5rem;
+    justify-content: center;
+    gap: 64px;
+    padding: 56px 32px 96px;
     width: 100%;
   }
 
   .post-article {
     min-width: 0;
-    max-width: 1210px;
+    max-width: var(--measure-prose);
     flex: 1;
+    overflow-wrap: break-word;
   }
 
   .post-header {
     margin-bottom: 2rem;
+    padding-bottom: 28px;
+    border-bottom: 1px solid var(--color-border);
   }
 
-  .post-tags {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 1rem;
-  }
-  .post-tags-label {
-    color: var(--color-text-body);
-    font-size: 0.8125rem;
-    margin-right: 0.25rem;
-  }
   .post-footer {
     display: flex;
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
     margin-top: 2.5rem;
     padding-top: 1rem;
     border-top: 1px solid var(--color-border);
   }
-  .post-footer .post-tags {
-    flex: 1 1 18rem;
-    margin-top: 0;
-    min-height: 44px;
-  }
-
-  .post-header-meta {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.75rem;
-  }
-
-  .post-date {
-    font-size: 0.8125rem;
-    font-family: 'Geist Mono', monospace;
-    color: var(--color-muted);
-  }
 
   .post-title {
-    font-size: 1.75rem;
-    letter-spacing: -0.025em;
+    font-size: 2.25rem;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
     color: var(--color-text-hi);
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.875rem;
   }
 
   .post-description {
-    font-size: 1rem;
+    font-size: 1.1875rem;
     color: var(--color-text-body);
-    line-height: 1.6;
+    line-height: 1.55;
+    margin-bottom: 1.25rem;
   }
 
   .prose :global(h2) {
-    margin: 2rem 0 0.75rem;
-    font-size: 1.25rem;
+    margin: 3rem 0 0.875rem;
+    font-size: 1.5rem;
     color: var(--color-text-hi);
   }
   .prose :global(h3) {
-    margin: 1.5rem 0 0.5rem;
-    font-size: 1.1rem;
+    margin: 2rem 0 0.625rem;
+    font-size: 1.1875rem;
     color: var(--color-text-hi);
   }
   .prose :global(p) {
-    margin-bottom: 1rem;
+    margin-bottom: 1.25rem;
     color: var(--color-text-body);
-    line-height: 1.7;
-    font-size: 14px;
+    line-height: 1.75;
+    font-size: 1.0625rem;
   }
   .prose :global(ul),
   .prose :global(ol) {
     margin: 0 0 1rem 1.5rem;
     color: var(--color-text-body);
-    font-size: 14px;
+    font-size: 1.0625rem;
   }
   .prose :global(li) {
     margin-bottom: 0.25rem;
-    line-height: 1.6;
+    line-height: 1.7;
+  }
+  .prose :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+  .prose > :global(table) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 1.5rem 0;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+  }
+  .prose > :global(table) :global(th),
+  .prose > :global(table) :global(td) {
+    padding: 0.625rem 0.875rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .prose > :global(table) :global(th) {
+    color: var(--color-text-hi);
+    font-weight: 600;
+  }
+  .prose > :global(table) :global(td) {
+    color: var(--color-text-body);
   }
   .prose :global(strong) {
     color: var(--color-text-hi);
@@ -245,10 +219,13 @@ const articleSchema = {
 
   @media (max-width: 767px) {
     .post-layout {
-      padding: 1.25rem 1rem;
+      padding: 28px 16px 64px;
     }
     .post-title {
-      font-size: 1.375rem;
+      font-size: 1.625rem;
+    }
+    .post-description {
+      font-size: 1.0625rem;
     }
   }
 </style>

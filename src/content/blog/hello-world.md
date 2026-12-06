@@ -36,6 +36,6 @@ No fixed schedule. I'll write when there's something worth saying.
 
 ## Get in touch
 
-Find me on [GitHub](https://github.com/day0ops), [X/Twitter](https://x.com/day0ops), or [LinkedIn](https://linkedin.com/in/day0ops).
+Find me on [GitHub](https://github.com/day0ops), [X/Twitter](https://x.com/day0ops), or [LinkedIn](https://www.linkedin.com/in/kasuntalwatta/).
 
 Thanks for reading.

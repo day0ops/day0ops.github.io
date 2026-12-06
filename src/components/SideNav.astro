@@ -223,6 +223,16 @@ const categoryLinks = [
     z-index: 100;
   }
 
+  .wordmark {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    text-decoration: none;
+  }
+  .wordmark:hover {
+    text-decoration: none;
+  }
+
   .hamburger {
     background: none;
     border: none;
@@ -296,7 +306,8 @@ const categoryLinks = [
     flex-shrink: 0;
   }
 
-  .sidenav-wordmark {
+  .sidenav-wordmark,
+  .wordmark-text {
     font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: -0.025em;

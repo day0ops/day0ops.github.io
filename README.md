@@ -24,7 +24,10 @@ npm run format:check
 npm run check
 npm run build
 npm run verify
+npm run verify:layout
 ```
+
+`npm run verify:layout` needs `npm run build` first and a local Chrome via Puppeteer. CI does not run it.
 
 The static site is generated in `dist/`. Run `npm run preview` to view the production build locally.
 
