@@ -1,15 +1,12 @@
-name: CI and deploy
+name: CI, deploy and PR previews
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, closed]
   workflow_dispatch:
-
-concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,9 +16,19 @@ env:
   PUPPETEER_SKIP_DOWNLOAD: 'true'
 
 jobs:
-  checks:
-    name: Check and build
+  site:
+    name: Check, build, publish
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    # Every write to the gh-pages branch goes through this group, one run at a time.
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
 
@@ -42,22 +49,112 @@ jobs:
 
       - run: npm run verify
 
-      - uses: actions/upload-pages-artifact@v5
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with:
-          path: dist/
+      - name: Publish site to gh-pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash scripts/pages-branch.sh publish dist
 
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: checks
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      # Same-repo PRs only: fork PRs get a read-only token and cannot write previews.
+      - name: Find or create the preview token
+        id: token
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const crypto = require('crypto');
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            let token = null;
+            for (const c of comments) {
+              // Only trust markers written by this workflow's bot account.
+              if (c.user?.login !== 'github-actions[bot]') continue;
+              const m = (c.body || '').match(/<!-- pr-preview-token:([0-9a-f]{32}) -->/);
+              if (m) token = m[1];
+            }
+            core.setOutput('token', token || crypto.randomBytes(16).toString('hex'));
+
+      - name: Build, check and publish the PR preview
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage/pr-preview/$TOKEN"
+          cp -R dist/. "$stage/pr-preview/$TOKEN/"
+          node scripts/pr-preview.mjs rewrite "$stage/pr-preview/$TOKEN" "/pr-preview/$TOKEN/"
+          node scripts/pr-preview.mjs check "$stage" "/pr-preview/$TOKEN/"
+          bash scripts/pages-branch.sh add-preview "$stage" "$TOKEN"
+
+      - name: Comment the preview link on the PR
+        if: steps.token.outputs.token != ''
+        uses: actions/github-script@v9
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        with:
+          script: |
+            const token = process.env.TOKEN;
+            const marker = `<!-- pr-preview-token:${token} -->`;
+            const url = `https://day0ops.com/pr-preview/${token}/`;
+            const body = [
+              marker,
+              `**PR preview:** ${url}`,
+              '',
+              'This preview is public, not indexed by search engines, and removed when this PR closes.',
+            ].join('\n');
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const mine = comments.find(
+              (c) => c.user?.login === 'github-actions[bot]' && (c.body || '').includes(marker),
+            );
+            if (mine) {
+              await github.rest.issues.updateComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: mine.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body });
+            }
+
+  cleanup-preview:
+    name: Remove the PR preview
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      contents: write
+      pull-requests: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+      - uses: actions/checkout@v7
+
+      - name: Find the preview token
+        id: token
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            let token = '';
+            for (const c of comments) {
+              if (c.user?.login !== 'github-actions[bot]') continue;
+              const m = (c.body || '').match(/<!-- pr-preview-token:([0-9a-f]{32}) -->/);
+              if (m) token = m[1];
+            }
+            core.setOutput('token', token);
+
+      - name: Delete the preview from gh-pages
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: bash scripts/pages-branch.sh remove-preview "$TOKEN"
