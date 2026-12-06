@@ -1,0 +1,12 @@
+# Root-relative links that are already broken on production (pre-existing).
+# The home page links to tags that have no tag pages. Remove a line once the link is fixed.
+/tags/cilium/
+/tags/observability/
+/tags/gitops/
+/tags/ai/
+/tags/software-engineering/
+/tags/homelab/
+/tags/automation/
+/tags/raspberry-pi/
+/tags/self-hosted/
+/tags/diy/
