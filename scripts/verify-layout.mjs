@@ -234,6 +234,10 @@ async function checkLanding(browser, base, theme) {
 }
 
 const LIST_PAGES = ['/categories/cloud-native/', '/tags/kubernetes/'];
+const LIST_PAGE_LABELS = {
+  '/categories/cloud-native/': ['.category-subtitle', '.category-count'],
+  '/tags/kubernetes/': ['.tag-count-label'],
+};
 const EMPTY_PAGE = '/categories/tinkering/';
 
 async function checkListPages(browser, origin, theme) {
@@ -247,6 +251,10 @@ async function checkListPages(browser, origin, theme) {
     if (items.length < 1) fail(where, 'no .post-item found');
     if (!(await rect(page, '.topics'))?.visible) fail(where, '.topics is not visible');
     await checkLandmarks(page, where);
+    for (const label of LIST_PAGE_LABELS[path]) {
+      const ratio = await contrast(page, label);
+      if (ratio < 4.5) fail(where, `${label} contrast is ${ratio.toFixed(2)}, expected >= 4.5`);
+    }
     const heading = await rect(page, 'h1');
     const first = await rect(page, '.post-item');
     if (!heading) fail(where, 'no h1 found');
