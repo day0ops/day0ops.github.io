@@ -22,7 +22,11 @@ const LIST_PAGE_LABELS = {
   '/tags/kubernetes/': ['.tag-count-label'],
 };
 const EMPTY_PAGE = '/categories/tinkering/';
-const ARTICLES = ['/blog/istio-ambient-mesh/', '/blog/kubernetes-gateway-api/'];
+const ARTICLES = [
+  '/blog/istio-ambient-mesh/',
+  '/blog/kubernetes-gateway-api/',
+  '/blog/post-quantum-encryption/',
+];
 const LONG_TOC_ARTICLE = '/blog/kubernetes-gateway-api/';
 
 const NAV_COLLAPSED_KEY = 'day0ops-nav-collapsed';
@@ -170,7 +174,7 @@ async function checkLongWords(page, where, selectors) {
   await noSidewaysScroll(page, `${where} long words`);
 }
 
-/** Prose images and tables that extend past the article column without a scrollable ancestor inside it. */
+/** Prose images, tables and canvases that extend past the article column without a scrollable ancestor inside it. */
 function findOverflowingMedia(page) {
   return page.evaluate((tolerance) => {
     const article = document.querySelector('.post-article');
@@ -183,10 +187,25 @@ function findOverflowingMedia(page) {
       }
       return false;
     };
-    return [...article.querySelectorAll('.prose img, .prose table')]
+    return [...article.querySelectorAll('.prose img, .prose table, .prose canvas')]
       .filter((el) => el.getBoundingClientRect().right > limit + tolerance && !contained(el))
       .map((el) => el.tagName.toLowerCase());
   }, OVERFLOW_TOLERANCE);
+}
+
+/** Counts prose table cells that lack a visible border on any side. */
+function countBorderlessCells(page) {
+  return page.$$eval(
+    '.prose table th, .prose table td',
+    (cells) =>
+      cells.filter((cell) => {
+        const style = getComputedStyle(cell);
+        return ['Top', 'Right', 'Bottom', 'Left'].some(
+          (side) =>
+            style[`border${side}Style`] === 'none' || parseFloat(style[`border${side}Width`]) === 0,
+        );
+      }).length,
+  );
 }
 
 async function checkLanding(browser, origin, theme) {
@@ -316,6 +335,8 @@ async function checkArticles(browser, origin, theme) {
     const overflowing = await findOverflowingMedia(page);
     if (overflowing.length > 0)
       fail(where, `${overflowing.join(', ')} extend past the article column`);
+    const borderless = await countBorderlessCells(page);
+    if (borderless > 0) fail(where, `${borderless} table cell(s) lack a border on some side`);
 
     where = await visit(page, origin + path, NARROW_DESKTOP, theme);
     const narrowArticle = await rect(page, '.post-article');
