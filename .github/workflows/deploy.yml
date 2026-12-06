@@ -18,13 +18,14 @@ env:
 jobs:
   site:
     name: Check, build, publish
-    if: github.event.action != 'closed'
+    if: github.event_name != 'workflow_dispatch' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     # Every write to the gh-pages branch goes through this group, one run at a time.
     concurrency:
       group: gh-pages
       cancel-in-progress: false
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     env:
@@ -88,6 +89,20 @@ jobs:
           node scripts/pr-preview.mjs check "$stage" "/pr-preview/$TOKEN/"
           bash scripts/pages-branch.sh add-preview "$stage" "$TOKEN"
 
+      # PR runs cannot deploy to the github-pages environment (it only accepts main),
+      # so ask a run on the default branch to deploy the updated gh-pages content.
+      - name: Deploy the preview from main
+        if: steps.token.outputs.token != ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy.yml',
+              ref: context.payload.repository.default_branch,
+            });
+
       - name: Comment the preview link on the PR
         if: steps.token.outputs.token != ''
         uses: actions/github-script@v9
@@ -102,7 +117,7 @@ jobs:
               marker,
               `**PR preview:** ${url}`,
               '',
-              'This preview is public, not indexed by search engines, and removed when this PR closes.',
+              'The link goes live about a minute after the "Deploy to GitHub Pages" run finishes. This preview is public, not indexed by search engines, and removed when this PR closes.',
             ].join('\n');
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
@@ -127,6 +142,7 @@ jobs:
       group: gh-pages
       cancel-in-progress: false
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     env:
@@ -158,3 +174,48 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: bash scripts/pages-branch.sh remove-preview "$TOKEN"
+
+      - name: Deploy the removal from main
+        if: steps.token.outputs.token != ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy.yml',
+              ref: context.payload.repository.default_branch,
+            });
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: site
+    # Runs after a push to main (once the site is on gh-pages) and on dispatches from PR runs.
+    # !cancelled() lets it run when `site` is skipped, which is the case for dispatches.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && needs.site.result == 'success') || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # gh-pages is storage: the site at its root plus pr-preview/<token>/ folders.
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          persist-credentials: false
+
+      - run: rm -rf .git
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
