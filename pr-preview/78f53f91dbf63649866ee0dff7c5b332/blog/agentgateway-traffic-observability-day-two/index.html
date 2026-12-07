@@ -1,0 +1,730 @@
+<!DOCTYPE html><html lang="en"><head><meta name="robots" content="noindex, nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Inside agentgateway, Part 3: Traffic Management, Observability and Day Two — day0ops</title><meta name="description" content="Where a request should go, what it cost, and what it takes to keep the gateway running: provider failover, intent routing, token level telemetry, scaling and day two operations."><link rel="canonical" href="https://day0ops.com/blog/agentgateway-traffic-observability-day-two/"><!-- Open Graph --><meta property="og:title" content="Inside agentgateway, Part 3: Traffic Management, Observability and Day Two"><meta property="og:description" content="Where a request should go, what it cost, and what it takes to keep the gateway running: provider failover, intent routing, token level telemetry, scaling and day two operations."><meta property="og:image" content="https://day0ops.com/og-image.png"><meta property="og:url" content="https://day0ops.com/blog/agentgateway-traffic-observability-day-two/"><meta property="og:type" content="article"><!-- Twitter / X --><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Inside agentgateway, Part 3: Traffic Management, Observability and Day Two"><meta name="twitter:description" content="Where a request should go, what it cost, and what it takes to keep the gateway running: provider failover, intent routing, token level telemetry, scaling and day two operations."><meta name="twitter:image" content="https://day0ops.com/og-image.png"><!-- Favicon --><link rel="icon" type="image/svg+xml" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/favicon-32x32.png"><link rel="shortcut icon" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/favicon.ico"><link rel="apple-touch-icon" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/apple-touch-icon.png"><!-- RSS --><link rel="alternate" type="application/rss+xml" title="day0ops" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/rss.xml"><!-- Structured Data --><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Inside agentgateway, Part 3: Traffic Management, Observability and Day Two","description":"Where a request should go, what it cost, and what it takes to keep the gateway running: provider failover, intent routing, token level telemetry, scaling and day two operations.","datePublished":"2026-11-28T00:00:00.000Z","dateModified":"2026-11-28T00:00:00.000Z","author":{"@type":"Person","name":"day0ops","url":"https://day0ops.github.io"},"publisher":{"@type":"Organization","name":"day0ops","url":"https://day0ops.github.io","logo":{"@type":"ImageObject","url":"https://day0ops.github.io/favicon-32x32.png"}},"image":"https://day0ops.github.io/og-image.png","url":"https://day0ops.github.io/blog/agentgateway-traffic-observability-day-two/","mainEntityOfPage":{"@type":"WebPage","@id":"https://day0ops.github.io/blog/agentgateway-traffic-observability-day-two/"}}</script><!-- Fonts --><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><!-- Theme init: apply the saved or OS theme before paint to avoid flash --><script>
+      (function () {
+        var t =
+          localStorage.getItem('day0ops-theme') ||
+          (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script><link rel="stylesheet" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/_astro/_..DTjsXEXS.css"><link rel="stylesheet" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/_astro/TopBar.DzTzHILO.css"><link rel="stylesheet" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/_astro/BlogPost.INkjNTFx.css"><style>.post-meta[data-astro-cid-vk7tuqbn]{color:var(--color-meta);overflow-wrap:anywhere;flex-wrap:wrap;align-items:center;gap:6px 22px;font-size:.8125rem;line-height:normal;display:flex}.post-meta-group[data-astro-cid-vk7tuqbn]{align-items:center;gap:7px;display:inline-flex}.post-meta[data-astro-cid-vk7tuqbn] svg[data-astro-cid-vk7tuqbn]{flex-shrink:0}.post-meta[data-astro-cid-vk7tuqbn] a[data-astro-cid-vk7tuqbn]{color:inherit;text-decoration:none}.post-meta[data-astro-cid-vk7tuqbn] a[data-astro-cid-vk7tuqbn]:hover{color:var(--color-primary);text-decoration:none}
+.search-overlay[data-astro-cid-etsyzymg]{z-index:500;backdrop-filter:blur(4px);background:#080f1fbf;justify-content:center;align-items:flex-start;padding-top:10vh;display:flex;position:fixed;inset:0}.search-overlay[data-astro-cid-etsyzymg][hidden]{display:none}.search-backdrop[data-astro-cid-etsyzymg]{position:absolute;inset:0}.search-panel[data-astro-cid-etsyzymg]{background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;width:100%;max-width:560px;margin:0 1rem;position:relative;overflow:hidden;box-shadow:0 24px 64px #00000080}.search-input-wrap[data-astro-cid-etsyzymg]{border-bottom:1px solid var(--color-border);align-items:center;gap:.625rem;padding:.75rem 1rem;display:flex}.search-icon[data-astro-cid-etsyzymg]{color:var(--color-muted);flex-shrink:0}.search-input[data-astro-cid-etsyzymg]{min-width:0;color:var(--color-text-hi);caret-color:var(--color-primary);background:0 0;border:none;outline:none;flex:1;font-family:inherit;font-size:.9375rem}.search-input[data-astro-cid-etsyzymg]::placeholder{color:var(--color-muted)}.search-esc-hint[data-astro-cid-etsyzymg]{color:var(--color-muted);border:1px solid var(--color-border);opacity:.7;border-radius:3px;padding:1px 5px;font-family:Geist Mono,monospace;font-size:10px}.search-results[data-astro-cid-etsyzymg]{max-height:360px;overflow-y:auto}.search-results[data-astro-cid-etsyzymg] .search-hint{color:var(--color-muted);text-align:center;overflow-wrap:anywhere;padding:1.25rem 1rem;font-size:.875rem}.search-results[data-astro-cid-etsyzymg] .search-result-item{overflow-wrap:anywhere;border-bottom:1px solid var(--color-border);flex-direction:column;gap:2px;padding:.625rem 1rem;text-decoration:none;transition:background .1s;display:flex}.search-results[data-astro-cid-etsyzymg] .search-result-item:last-child{border-bottom:none}.search-results[data-astro-cid-etsyzymg] .search-result-item:hover,.search-results[data-astro-cid-etsyzymg] .search-result-item:focus-visible{background:var(--color-bg);text-decoration:none}.search-results[data-astro-cid-etsyzymg] .sr-title{color:var(--color-text-hi);font-size:.875rem;font-weight:500}.search-results[data-astro-cid-etsyzymg] .sr-meta{color:var(--color-muted);font-family:Geist Mono,monospace;font-size:.75rem}
+</style><style>@font-face{font-family:Excalifont;src:url(/fonts/Excalifont-Regular.woff2)format("woff2");font-display:swap}.gateway-figure[data-astro-cid-w5nwtgep]{margin:2rem 0}.gateway-scroll[data-astro-cid-w5nwtgep]{overflow-x:auto}.gateway-svg[data-astro-cid-w5nwtgep]{width:100%;min-width:640px;height:auto;font-family:Excalifont,Comic Sans MS,cursive;display:block}.gateway-figure[data-astro-cid-w5nwtgep] figcaption[data-astro-cid-w5nwtgep]{color:var(--color-meta);text-align:center;margin-top:.5rem;font-size:.875rem}.title[data-astro-cid-w5nwtgep]{fill:var(--color-text-hi);font-size:15px}.sub[data-astro-cid-w5nwtgep]{fill:var(--color-meta);font-size:12.5px}path[data-astro-cid-w5nwtgep]{fill:none;stroke-linecap:round;stroke-linejoin:round}.frame[data-astro-cid-w5nwtgep]{stroke:var(--color-muted);stroke-width:1.5px;stroke-dasharray:7 6}.box[data-astro-cid-w5nwtgep] .fill[data-astro-cid-w5nwtgep]{fill:var(--color-surface)}.box[data-astro-cid-w5nwtgep] .stroke[data-astro-cid-w5nwtgep]{stroke:var(--color-text-hi);stroke-width:1.5px}.box[data-astro-cid-w5nwtgep] .hatch[data-astro-cid-w5nwtgep]{stroke:var(--color-primary);stroke-width:1px;opacity:.22}.tone-accent[data-astro-cid-w5nwtgep] .stroke[data-astro-cid-w5nwtgep]{stroke:var(--color-primary)}.arrow[data-astro-cid-w5nwtgep]{stroke:var(--color-text-hi);stroke-width:1.5px}
+</style></head><body><a href="#content-area" class="skip-link">Skip to content</a><div class="site-shell" data-astro-cid-tldeq5d5><!-- Mobile top bar (visible < 768px) --><div class="mobile-bar" role="banner" data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/" class="wordmark" aria-label="day0ops home" data-astro-cid-xw4n4aza><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="13" fill="#1e293b"></rect><circle data-role="pulse-ring" cx="48" cy="16" r="10" fill="none" stroke="#fb923c" stroke-width="1.5" opacity="0.35"></circle><circle data-role="pulse-ring" cx="48" cy="16" r="13" fill="none" stroke="#fb923c" stroke-width="1" opacity="0.15"></circle><circle cx="16" cy="16" r="5.5" fill="#38bdf8" opacity="0.65"></circle><circle cx="16" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="32" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="16" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="48" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="16" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="32" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="16" r="5.5" fill="#fb923c" opacity="1"></circle></svg><span class="wordmark-text" data-astro-cid-xw4n4aza><span class="day0" data-astro-cid-xw4n4aza>day0</span><span class="ops" data-astro-cid-xw4n4aza>ops</span></span></a><button class="hamburger" id="nav-hamburger" aria-label="Open navigation" aria-expanded="false" aria-controls="sidenav" data-astro-cid-xw4n4aza><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5z" data-astro-cid-xw4n4aza></path></svg></button></div><!-- Mobile drawer backdrop --><div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true" data-astro-cid-xw4n4aza></div><!-- Desktop sidebar + mobile drawer (shared) --><nav class="sidenav" id="sidenav" aria-label="Site navigation" data-astro-cid-xw4n4aza><!-- Mark + wordmark (desktop only) --><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/" class="sidenav-brand" aria-label="day0ops home" data-astro-cid-xw4n4aza><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="13" fill="#1e293b"></rect><circle data-role="pulse-ring" cx="48" cy="16" r="10" fill="none" stroke="#fb923c" stroke-width="1.5" opacity="0.35"></circle><circle data-role="pulse-ring" cx="48" cy="16" r="13" fill="none" stroke="#fb923c" stroke-width="1" opacity="0.15"></circle><circle cx="16" cy="16" r="5.5" fill="#38bdf8" opacity="0.65"></circle><circle cx="16" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="32" cy="32" r="5.5" fill="#38bdf8" opacity="0.55"></circle><circle cx="16" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="48" cy="48" r="5.5" fill="#38bdf8" opacity="0.45"></circle><circle cx="32" cy="16" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="32" r="5.5" fill="#fbbf24" opacity="0.9"></circle><circle cx="48" cy="16" r="5.5" fill="#fb923c" opacity="1"></circle></svg><span class="sidenav-wordmark" data-astro-cid-xw4n4aza><span class="day0" data-astro-cid-xw4n4aza>day0</span><span class="ops" data-astro-cid-xw4n4aza>ops</span></span></a><!-- Nav links --><ul class="sidenav-links" role="list" data-astro-cid-xw4n4aza><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/" class="sidenav-link" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.707 1.5a1 1 0 0 0-1.414 0L.646 8.146a.5.5 0 0 0 .708.708L2 8.207V13.5A1.5 1.5 0 0 0 3.5 15h9a1.5 1.5 0 0 0 1.5-1.5V8.207l.646.647a.5.5 0 0 0 .708-.708L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.707 1.5ZM13 7.207V13.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V7.207l5-5 5 5Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Home</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/about/" class="sidenav-link" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm2-3a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm4 8c0 1-1 1-1 1H3s-1 0-1-1 1-4 6-4 6 3 6 4Zm-1-.004c-.001-.246-.154-.986-.832-1.664C11.516 10.68 10.029 10 8 10c-2.029 0-3.516.68-4.168 1.332-.678.678-.83 1.418-.832 1.664h10Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>About</span></a></li><!-- Tags (collapsible) --><li class="sidenav-tags-item" data-astro-cid-xw4n4aza><button class="sidenav-link sidenav-tags-toggle" id="tags-toggle" aria-expanded="false" aria-controls="tags-list" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path d="M2 2a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293l7 7a1 1 0 0 1 0 1.414l-4.586 4.586a1 1 0 0 1-1.414 0l-7-7A1 1 0 0 1 2 6.586V2zm3.5 4a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Tags</span><span class="sidenav-chevron" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z" data-astro-cid-xw4n4aza></path></svg></span></button><ul class="tags-list" id="tags-list" role="list" hidden data-astro-cid-xw4n4aza><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/agentgateway/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>agentgateway</span><span class="tag-count" data-astro-cid-xw4n4aza>4</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/agentic-systems/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>agentic-systems</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/agents/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>agents</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/ai/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>ai</span><span class="tag-count" data-astro-cid-xw4n4aza>5</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/cryptography/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>cryptography</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/engineering/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>engineering</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/gateway-api/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>gateway-api</span><span class="tag-count" data-astro-cid-xw4n4aza>2</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/inference/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>inference</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/ingress/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>ingress</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/istio/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>istio</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/kubernetes/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>kubernetes</span><span class="tag-count" data-astro-cid-xw4n4aza>6</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/llm-d/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>llm-d</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/mcp/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>mcp</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/meta/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>meta</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/networking/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>networking</span><span class="tag-count" data-astro-cid-xw4n4aza>4</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/observability/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>observability</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/post-quantum/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>post-quantum</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/security/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>security</span><span class="tag-count" data-astro-cid-xw4n4aza>2</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/service-mesh/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>service-mesh</span><span class="tag-count" data-astro-cid-xw4n4aza>2</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/tls/" class="tags-list-link" data-astro-cid-xw4n4aza><span class="tag-name" data-astro-cid-xw4n4aza>tls</span><span class="tag-count" data-astro-cid-xw4n4aza>1</span></a></li></ul></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/rss.xml" class="sidenav-link" aria-label="RSS feed" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path d="M2 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2zm1.5 2.5c5.523 0 10 4.477 10 10a1 1 0 1 1-2 0 8 8 0 0 0-8-8 1 1 0 0 1 0-2zm0 4a6 6 0 0 1 6 6 1 1 0 1 1-2 0 4 4 0 0 0-4-4 1 1 0 0 1 0-2zm.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>RSS</span></a></li><!-- Divider --><li class="sidenav-divider" aria-hidden="true" data-astro-cid-xw4n4aza></li><!-- Categories --><li class="sidenav-section-label" data-astro-cid-xw4n4aza><span class="sidenav-label" data-astro-cid-xw4n4aza>Categories</span></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/categories/cloud-native/" class="sidenav-link sidenav-link--category sidenav-link--primary" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 2a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4.414a1 1 0 0 0-.707.293L.854 15.146A.5.5 0 0 1 0 14.793V2z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Cloud Native</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/categories/ai-engineering/" class="sidenav-link sidenav-link--category sidenav-link--oops" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 12.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5ZM3 8.062C3 6.76 4.235 5.765 5.53 5.886a26.58 26.58 0 0 0 4.94 0C11.765 5.765 13 6.76 13 8.062v1.157a.933.933 0 0 1-.765.935c-.845.147-2.34.346-4.235.346-1.895 0-3.39-.2-4.235-.346A.933.933 0 0 1 3 9.219V8.062Zm4.542-.827a.25.25 0 0 0-.217.068l-.92.9a24.767 24.767 0 0 1-1.396-.129c-.01 0-.1.01-.1.1v.996a.25.25 0 0 0 .25.25l3.5-.001a.25.25 0 0 0 .25-.25V8.2c0-.09-.09-.1-.1-.1a24.77 24.77 0 0 1-1.396.129l-.92-.9a.25.25 0 0 0-.18-.068h-.01Z"/><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1ZM.5 8a7.5 7.5 0 1 1 15 0 7.5 7.5 0 0 1-15 0Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>AI Engineering</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/categories/software-engineering/" class="sidenav-link sidenav-link--category sidenav-link--warn" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.478 1.647a.5.5 0 1 0-.956-.294l-4 13a.5.5 0 0 0 .956.294l4-13zM4.854 4.146a.5.5 0 0 1 0 .708L1.707 8l3.147 3.146a.5.5 0 0 1-.708.708l-3.5-3.5a.5.5 0 0 1 0-.708l3.5-3.5a.5.5 0 0 1 .708 0zm6.292 0a.5.5 0 0 0 0 .708L14.293 8l-3.147 3.146a.5.5 0 0 0 .708.708l3.5-3.5a.5.5 0 0 0 0-.708l-3.5-3.5a.5.5 0 0 0-.708 0z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Software Engineering</span></a></li><li data-astro-cid-xw4n4aza><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/categories/tinkering/" class="sidenav-link sidenav-link--category sidenav-link--success" data-astro-cid-xw4n4aza><span class="sidenav-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 0L0 1l2.2 3.081a1 1 0 0 0 .815.419h.07a1 1 0 0 1 .708.293l2.675 2.675-2.617 2.654A3.003 3.003 0 0 0 0 13a3 3 0 1 0 5.878-.851l2.654-2.617.968.968-.305.914a1 1 0 0 0 .242 1.023l3.27 3.27a.997.997 0 0 0 1.414 0l1.586-1.586a.997.997 0 0 0 0-1.414l-3.27-3.27a1 1 0 0 0-1.023-.242L10.5 9.5l-.96-.96 2.68-2.643A3.005 3.005 0 0 0 16 3c0-.269-.035-.53-.102-.777l-2.14 2.141L12 4l-.364-1.757L13.777.102a3 3 0 0 0-3.675 3.68L7.462 6.46 4.793 3.793a1 1 0 0 1-.293-.707v-.071a1 1 0 0 0-.419-.814L1 0Zm9.646 10.646a.5.5 0 0 1 .708 0l2.914 2.915a.5.5 0 0 1-.707.707l-2.915-2.914a.5.5 0 0 1 0-.708ZM3 11l.471.242.529.026.287.445.445.287.026.529L5 13l-.242.471-.026.529-.445.287-.287.445-.529.026L3 15l-.471-.242L2 14.732l-.287-.445L1.268 14l-.026-.529L1 13l.242-.471.026-.529.445-.287.287-.445.529-.026L3 11Z"/></svg></span><span class="sidenav-label" data-astro-cid-xw4n4aza>Tinkering</span></a></li></ul><div class="sidenav-powered" aria-hidden="true" data-astro-cid-xw4n4aza><span class="powered-label" data-astro-cid-xw4n4aza>Powered by</span><div class="powered-tags" data-astro-cid-xw4n4aza><span class="powered-tag" data-astro-cid-xw4n4aza>Astro</span><span class="powered-tag" data-astro-cid-xw4n4aza>Cloudflare</span><span class="powered-tag" data-astro-cid-xw4n4aza>GitHub</span></div></div><!-- Collapse toggle (desktop only) --><button class="sidenav-collapse" id="sidenav-collapse" aria-label="Collapse navigation" data-astro-cid-xw4n4aza><span class="collapse-icon" aria-hidden="true" data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-xw4n4aza><path fill-rule="evenodd" d="M11.354 1.646a.5.5 0 0 1 0 .708L5.707 8l5.647 5.646a.5.5 0 0 1-.708.708l-6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 .708 0z" data-astro-cid-xw4n4aza></path></svg></span><span class="sidenav-label collapse-label" data-astro-cid-xw4n4aza>Collapse</span></button></nav><!-- Mobile drawer close button inside drawer --><button class="drawer-close" id="drawer-close" aria-label="Close navigation" hidden data-astro-cid-xw4n4aza><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-xw4n4aza><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" data-astro-cid-xw4n4aza></path></svg></button><script>
+  (function () {
+    var KEY = 'day0ops-nav-collapsed';
+    var nav = document.getElementById('sidenav');
+    var collapseBtn = document.getElementById('sidenav-collapse');
+    var hamburger = document.getElementById('nav-hamburger');
+    var backdrop = document.getElementById('drawer-backdrop');
+    var drawerClose = document.getElementById('drawer-close');
+    var tagsToggle = document.getElementById('tags-toggle');
+    var tagsList = document.getElementById('tags-list');
+
+    // ── Desktop collapse ────────────────────────────────
+    function setCollapsed(collapsed) {
+      nav.classList.toggle('collapsed', collapsed);
+      if (collapseBtn) {
+        collapseBtn.setAttribute(
+          'aria-label',
+          collapsed ? 'Expand navigation' : 'Collapse navigation',
+        );
+      }
+      localStorage.setItem(KEY, collapsed ? '1' : '0');
+    }
+
+    if (collapseBtn) {
+      if (localStorage.getItem(KEY) === '1') setCollapsed(true);
+      collapseBtn.addEventListener('click', function () {
+        setCollapsed(!nav.classList.contains('collapsed'));
+      });
+    }
+
+    // ── Mobile drawer ───────────────────────────────────
+    function getFocusable() {
+      return Array.from(
+        nav.querySelectorAll(
+          'a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    }
+    function trapFocus(e) {
+      var els = getFocusable();
+      if (!els.length) return;
+      var first = els[0],
+        last = els[els.length - 1];
+      if (e.key === 'Tab') {
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    function openDrawer() {
+      nav.classList.add('drawer-open');
+      backdrop.classList.add('open');
+      hamburger.setAttribute('aria-expanded', 'true');
+      hamburger.setAttribute('aria-label', 'Close navigation');
+      if (drawerClose) drawerClose.hidden = false;
+      var firstEl = getFocusable()[0];
+      if (firstEl) firstEl.focus();
+      nav.addEventListener('keydown', trapFocus);
+    }
+    function closeDrawer() {
+      nav.classList.remove('drawer-open');
+      backdrop.classList.remove('open');
+      hamburger.setAttribute('aria-expanded', 'false');
+      hamburger.setAttribute('aria-label', 'Open navigation');
+      if (drawerClose) drawerClose.hidden = true;
+      nav.removeEventListener('keydown', trapFocus);
+      hamburger.focus();
+    }
+
+    if (hamburger) {
+      hamburger.addEventListener('click', function () {
+        nav.classList.contains('drawer-open') ? closeDrawer() : openDrawer();
+      });
+    }
+    if (backdrop) backdrop.addEventListener('click', closeDrawer);
+    if (drawerClose) drawerClose.addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeDrawer();
+    });
+
+    // Close drawer when a nav link is tapped (mobile)
+    nav.querySelectorAll('a').forEach(function (link) {
+      link.addEventListener('click', function () {
+        if (nav.classList.contains('drawer-open')) closeDrawer();
+      });
+    });
+
+    // ── Tags toggle ─────────────────────────────────────
+    if (tagsToggle && tagsList) {
+      tagsToggle.addEventListener('click', function () {
+        var expanded = tagsToggle.getAttribute('aria-expanded') === 'true';
+        tagsToggle.setAttribute('aria-expanded', String(!expanded));
+        tagsList.hidden = expanded;
+      });
+    }
+  })();
+</script><div class="content-area" id="content-area" data-astro-cid-tldeq5d5><div class="topbar" id="topbar" data-astro-cid-nazmfhjt><button class="search-pill" id="topbar-search" aria-label="Search posts" data-astro-cid-nazmfhjt><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-nazmfhjt><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" data-astro-cid-nazmfhjt></path></svg><span class="search-pill-text" data-astro-cid-nazmfhjt>Search posts…</span><kbd data-astro-cid-nazmfhjt>⌘K</kbd></button><button class="theme-btn" id="theme-btn" aria-label="Switch to light theme" data-astro-cid-l6lhmie6><!-- Moon: shown in dark mode --><span class="moon-icon" aria-hidden="true" data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M6 .278a.77.77 0 0 1 .08.858 7.208 7.208 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.787.787 0 0 1 .81.316.733.733 0 0 1-.031.893A8.349 8.349 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.752.752 0 0 1 6 .278z" data-astro-cid-l6lhmie6></path></svg></span><!-- Sun: shown in light mode --><span class="sun-icon" aria-hidden="true" hidden data-astro-cid-l6lhmie6><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" data-astro-cid-l6lhmie6><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 1 1 .707.707zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707z" data-astro-cid-l6lhmie6></path></svg></span></button><script>
+  (function () {
+    var THEME_KEY = 'day0ops-theme';
+    var html = document.documentElement;
+
+    function getEffectiveTheme() {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved;
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+
+    function applyTheme(theme) {
+      html.setAttribute('data-theme', theme);
+      var btn = document.getElementById('theme-btn');
+      if (!btn) return;
+      var moon = btn.querySelector('.moon-icon');
+      var sun = btn.querySelector('.sun-icon');
+      if (moon) moon.hidden = theme === 'light';
+      if (sun) sun.hidden = theme === 'dark';
+      btn.setAttribute(
+        'aria-label',
+        theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      );
+    }
+
+    applyTheme(getEffectiveTheme());
+
+    var btn = document.getElementById('theme-btn');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = getEffectiveTheme() === 'light' ? 'dark' : 'light';
+        localStorage.setItem(THEME_KEY, next);
+        applyTheme(next);
+      });
+    }
+  })();
+</script></div><script>
+  (function () {
+    var searchBtn = document.getElementById('topbar-search');
+    if (searchBtn) {
+      searchBtn.addEventListener('click', function () {
+        document.dispatchEvent(new CustomEvent('day0ops:search-open'));
+      });
+    }
+  })();
+</script><div class="content-main" data-astro-cid-tldeq5d5><div class="post-layout" data-astro-cid-jo55ryrt><main class="post-article" data-astro-cid-jo55ryrt><article data-astro-cid-jo55ryrt><header class="post-header" data-astro-cid-jo55ryrt><h1 class="post-title" data-astro-cid-jo55ryrt>Inside agentgateway, Part 3: Traffic Management, Observability and Day Two</h1><p class="post-description" data-astro-cid-jo55ryrt>Where a request should go, what it cost, and what it takes to keep the gateway running: provider failover, intent routing, token level telemetry, scaling and day two operations.</p><div class="post-meta" data-astro-cid-vk7tuqbn><span class="post-meta-group" data-astro-cid-vk7tuqbn><span class="severity-dot severity-dot--primary" aria-hidden="true" data-astro-cid-r7tdkfle></span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true" data-astro-cid-vk7tuqbn><rect x="1.75" y="2.75" width="12.5" height="11.5" rx="2" data-astro-cid-vk7tuqbn></rect><path d="M1.75 6.25h12.5M5 1.25v3M11 1.25v3" data-astro-cid-vk7tuqbn></path></svg><span class="visually-hidden" data-astro-cid-vk7tuqbn>Published </span><time datetime="2026-11-28" data-astro-cid-vk7tuqbn>28 Nov 2026</time></span><span class="post-meta-group" data-astro-cid-vk7tuqbn><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true" data-astro-cid-vk7tuqbn><path d="M1.75 2.75a1 1 0 0 1 1-1h4.09a1 1 0 0 1 .7.29l6.42 6.42a1 1 0 0 1 0 1.41l-4.09 4.09a1 1 0 0 1-1.41 0L2.04 7.54a1 1 0 0 1-.29-.7V2.75Z" data-astro-cid-vk7tuqbn></path><circle cx="5" cy="5" r="1" fill="currentColor" stroke="none" data-astro-cid-vk7tuqbn></circle></svg><span data-astro-cid-vk7tuqbn><span class="visually-hidden" data-astro-cid-vk7tuqbn>Tags: </span><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/ai/" data-astro-cid-vk7tuqbn>ai</a>, <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/agentgateway/" data-astro-cid-vk7tuqbn>agentgateway</a>, <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/observability/" data-astro-cid-vk7tuqbn>observability</a>, <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/kubernetes/" data-astro-cid-vk7tuqbn>kubernetes</a>, <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/tags/networking/" data-astro-cid-vk7tuqbn>networking</a></span></span></div></header><div class="post-body prose" data-astro-cid-jo55ryrt><p>A request that has been authenticated, authorized and checked by a guardrail has only done the boring half of its journey. It still has to go somewhere, and with LLM traffic “somewhere” is a surprisingly open question. Which provider? Which model? What happens when that provider has a bad afternoon? And when the response has finished streaming, somebody is going to ask what it cost.</p>
+<p><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-why-ai-needs-a-different-gateway/">Part 1</a> covered why AI traffic needs a gateway that reads bodies and how <a href="https://agentgateway.dev">agentgateway</a> is built. <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-deployment-security-governance/">Part 2</a> covered where to deploy it, the security flows and how teams share it. This last part follows the request the rest of the way: traffic management, whether the gateway can act as an intent router, observability, and what it’s like to run after the launch party.</p>
+<h2 id="traffic-management">Traffic management</h2>
+<p>All the classic features are here, and since Gateway API defines most of them I won’t dwell: path, header, method and query matching, weighted backends, redirects, rewrites, mirroring, timeouts, retries, compression, and fault injection for the brave. The parts worth a closer look are the ones that changed for AI.</p>
+<h3 id="picking-an-endpoint">Picking an endpoint</h3>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/load-balancing/">Load balancing</a> uses power of two choices: pick two endpoints at random and send the request to the better one. “Better” is a score, and the score is worth understanding because it explains most of what you’ll see on a dashboard.</p>
+<p>Each endpoint has a health value and a latency value, both moving averages that lean towards recent requests. A success nudges health towards one, a failure nudges it towards zero. The score is health divided by latency, with latency inflated by the number of requests currently in flight to that endpoint. So a fast, healthy, idle endpoint scores highest, and an endpoint that’s healthy but buried in long-running completions looks worse with every request you pile on. For LLM traffic, where one request can occupy an upstream for a minute, counting in-flight requests does a lot of the work.</p>
+<p>By default a failure only lowers the score. Taking an endpoint out of rotation altogether is <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/resiliency/backend-health/">backend health</a> policy, and you decide what “unhealthy” means with a CEL expression:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">agentgateway.dev/v1alpha1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">AgentgatewayPolicy</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai-failover-eviction</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  targetRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">group</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">agentgateway.dev</span></span>
+<span class="line"><span style="color:#85E89D">      kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">AgentgatewayBackend</span></span>
+<span class="line"><span style="color:#85E89D">      name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai-failover</span></span>
+<span class="line"><span style="color:#85E89D">  backend</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">    health</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      unhealthyCondition</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;response.code &gt;= 500&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      eviction</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        duration</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">60s</span></span>
+<span class="line"><span style="color:#85E89D">        consecutiveFailures</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">3</span></span>
+<span class="line"><span style="color:#85E89D">        restoreHealth</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">100</span></span></code></pre>
+<p>Three failures in a row and the endpoint sits out for a minute. If it’s evicted again straight after coming back, it sits out for longer each time.</p>
+<p>Rate limit responses get special handling. When a provider answers <code>429</code> with a <code>Retry-After</code> header, or one of the <code>x-ratelimit-reset</code> family, the gateway reads how long the provider asked for and uses that as the time out when you haven’t set a fixed duration. So if OpenAI tells you to come back in twenty seconds, the gateway takes it at its word. One thing to know: a <code>429</code> isn’t counted as unhealthy unless your condition says so, since the default only covers server errors and connection failures. If you want rate limited providers ejected, put <code>429</code> in the expression.</p>
+<h3 id="failover-and-retries">Failover and retries</h3>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/failover/">Provider failover</a> builds on eviction. Providers are arranged in priority groups. This is adapted from the project’s end to end tests:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">agentgateway.dev/v1alpha1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">AgentgatewayBackend</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai-failover</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  ai</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">    groups</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">      - </span><span style="color:#85E89D">providers</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai</span></span>
+<span class="line"><span style="color:#85E89D">            openai</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">              model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gpt-4o-mini</span></span>
+<span class="line"><span style="color:#E1E4E8">      - </span><span style="color:#85E89D">providers</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai-fallback</span></span>
+<span class="line"><span style="color:#85E89D">            openai</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">              model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gpt-4o-mini</span></span>
+<span class="line"><span style="color:#85E89D">            host</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">fallback-llm.default.svc.cluster.local</span></span>
+<span class="line"><span style="color:#85E89D">            port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">9234</span></span></code></pre>
+<p>Traffic goes to the first group that still has a provider in rotation. It only spills to the next group when every provider in the one above has been evicted, and it moves back when they recover. Backends with more than one group get eviction switched on automatically, since failover couldn’t work without it. Combined with format translation, your application can speak OpenAI’s API and be served by Bedrock during an outage without knowing or caring.</p>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/resiliency/retry/">Retries</a> are the other half, and they’re how a single request survives the failure that triggers the failover. Each retry attempt picks a provider again from scratch, and the failed attempt has already counted against the one that failed, so a retry tends to land somewhere else. It isn’t guaranteed to, which is worth remembering when you read a trace.</p>
+<p>To retry a request the gateway has to still have its body. Request bodies are buffered for replay up to a limit, which defaults to 32 MiB on LLM routes and 2 MiB elsewhere. A request bigger than the limit is still proxied, it just can’t be retried. If your users attach a lot of images, that’s the setting to look at when retries mysteriously stop happening.</p>
+<h3 id="one-api-in-front-of-many">One API in front of many</h3>
+<p>The gateway accepts OpenAI chat completions and responses, Anthropic messages, Gemini’s native format, embeddings, and the realtime websocket API, and translates between them and the upstream provider. Supported providers are OpenAI, Anthropic, Gemini, Vertex, Bedrock, Azure and anything OpenAI compatible. This is traffic management in a sense HTTP gateways never needed: the request is rewritten into a different dialect on the way through.</p>
+<h3 id="rate-limits-and-budgets">Rate limits and budgets</h3>
+<p>Local limits are token buckets inside each proxy. Global limits use Envoy’s rate limit service protocol, so an existing deployment of that service works. Both can count requests or tokens, and part 2 showed how to key them by user, team or model. Budgets are a separate idea: a spending cap in dollars or tokens over a window, attached to an API key, that can either block or just raise a flag when it’s exceeded. As part 2 noted, budgets are a standalone mode feature for now. The docs group all of this under <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/cost-controls/">cost controls</a>.</p>
+<h3 id="mcp-federation">MCP federation</h3>
+<p>One MCP endpoint on the gateway can sit in front of many MCP servers. The gateway fans a <code>tools/list</code> out to all of them, merges the results, and prefixes tool names with the server name so calls can be routed back. It speaks stdio, SSE and streamable HTTP upstream, and it can turn an OpenAPI spec into MCP tools so an existing REST API becomes agent-callable without anyone writing a server.</p>
+<h3 id="inference-routing">Inference routing</h3>
+<p>For self-hosted models, the gateway supports the Gateway API Inference Extension. An endpoint picker chooses a specific model server pod based on things like queue depth and loaded LoRA adapters, and the gateway sends the request there. There’s enough to say about that, and about running it with llm-d, that it has a <a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-llm-d-inference/">post of its own</a>.</p>
+<h2 id="could-it-act-as-an-intent-router">Could it act as an intent router?</h2>
+<p>This one comes up a lot, so it gets its own section. An intent router looks at what a request is trying to do and sends it to the model best suited for it: cheap model for “summarise this”, expensive model for “find the race condition in this code”.</p>
+<p>agentgateway has the routing half of that built in, through <strong>virtual models</strong>. A virtual model is a name clients call that the gateway resolves to a real model, and there are four ways to resolve it: weighted, failover, conditional and callout.</p>
+<p>Conditional routing evaluates CEL against the parsed request body. This one, adapted from an example in the repo, routes on an explicit tier in the request metadata and otherwise on how much output the client asked for:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">virtualModels</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">  - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">smart-model</span></span>
+<span class="line"><span style="color:#85E89D">    routing</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      conditional</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        targets</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">when</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;default(llmRequest.metadata.cost_tier, &quot;&quot;) == &quot;economy&quot;&#39;</span></span>
+<span class="line"><span style="color:#85E89D">            model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">economy-model</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">when</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;default(llmRequest.max_tokens, 1024) &lt;= 4096&#39;</span></span>
+<span class="line"><span style="color:#85E89D">            model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">balanced-model</span></span>
+<span class="line"><span style="color:#E1E4E8">          - </span><span style="color:#85E89D">model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">premium-model</span></span></code></pre>
+<p>That covers routing on anything you can express as a rule over the request: who the caller is, what tools are attached, how long the conversation is, what the client said it wanted.</p>
+<p>What it doesn’t have is the classifying half. There’s no embedding model or intent classifier inside the proxy, and I think that’s the right call. Classification is a model problem, it changes quickly, and you don’t want it compiled into your data plane. The <strong>callout</strong> mode is the hook for it instead. The gateway posts the request to an external service, and that service replies with the model to use:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">virtualModels</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">  - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">auto</span></span>
+<span class="line"><span style="color:#85E89D">    routing</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      callout</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        host</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">http://127.0.0.1:4123/v1/decision</span></span>
+<span class="line"><span style="color:#85E89D">        body</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;{&quot;input_format&quot;: &quot;openai_chat&quot;, &quot;request&quot;: llmRequest}&#39;</span></span>
+<span class="line"><span style="color:#85E89D">        transformation</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">          model</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">callout.body.selected.model</span></span>
+<span class="line"><span style="color:#85E89D">        failureMode</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">          fallback</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gpt-5.6-luna</span></span></code></pre>
+<p>The decision can be cached per session so a conversation doesn’t bounce between models, and there’s a fallback model if the router is down. The repo has a working example with NVIDIA’s Switchyard.</p>
+<p>There’s a second hook that goes further, and it’s the one the <a href="https://vllm-sr.ai/">vLLM Semantic Router</a> uses. External processing, <code>extProc</code> in a policy, streams the request to a gRPC service that’s allowed to change it in flight. The flow looks like this:</p>
+<ol>
+<li>The client asks for the model <code>auto</code>.</li>
+<li>The gateway streams the request to the router.</li>
+<li>The router pulls signals out of the prompt: keywords, embedding similarity to example intents, a complexity score, context length. It combines them into a score and maps the score to a lane, say cheap or expensive.</li>
+<li>It rewrites the <code>model</code> field in the body to the model for that lane, and adds an <code>x-vsr-selected-model</code> header so you can see what it chose.</li>
+<li>The gateway carries on with the rewritten request. The response passes back through the router too, which is how it can cache answers to questions it has seen before.</li>
+</ol>
+<p>The policy that wires it in is short:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">agentgateway.dev/v1alpha1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">AgentgatewayPolicy</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">semantic-router-extproc</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  targetRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">group</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io</span></span>
+<span class="line"><span style="color:#85E89D">      kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">HTTPRoute</span></span>
+<span class="line"><span style="color:#85E89D">      name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">openai-semantic-routing</span></span>
+<span class="line"><span style="color:#85E89D">  traffic</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">    extProc</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      backendRef</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">semantic-router</span></span>
+<span class="line"><span style="color:#85E89D">        port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">50051</span></span>
+<span class="line"><span style="color:#85E89D">      processingOptions</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        requestHeaderMode</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Send</span></span>
+<span class="line"><span style="color:#85E89D">        requestBodyMode</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">FullDuplexStreamed</span></span>
+<span class="line"><span style="color:#85E89D">        responseHeaderMode</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Send</span></span>
+<span class="line"><span style="color:#85E89D">        responseBodyMode</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Buffered</span></span></code></pre>
+<p>The difference between the two hooks is worth being clear about. A callout answers one question, “which model?”, and the gateway does the rest. External processing hands the router the whole request and response, so it can rewrite prompts, cache and run its own safety checks as well. That’s more power and more to reason about. There’s also an ordering catch. By default the policy runs after the gateway has picked a backend, so the router can change the model but can’t move the request to a different provider. Routing across providers this way means running it in the pre-routing phase, before a route is chosen. The docs have a <a href="https://agentgateway.dev/docs/kubernetes/latest/integrations/llm/routing/vllm-semantic-router/">semantic router guide</a> with the full setup.</p>
+<p>So the answer is yes, with a division of labour. The gateway is the enforcement point that reads the request, asks the question and acts on the answer. The intelligence about intent lives in a service you can swap out. Clients keep calling a model named <code>auto</code> and never find out how the sausage is made.</p>
+<p>On Kubernetes the same four modes live on the <code>AgentgatewayModel</code> resource, where a virtual model points at other models by reference. Sticky decisions are a <code>cache</code> block on the callout, keyed by one or more CEL expressions such as a session header, with a time to live. The docs cover the rule-based half under <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/content-routing/">content-based routing</a>.</p>
+<h2 id="observability">Observability</h2>
+<p>Observability is where reading the body pays for itself. A normal access log tells you a request took four seconds. That’s almost useless for LLM traffic, where four seconds might be excellent or dreadful depending on how many tokens came back.</p>
+<figure class="gateway-figure" data-astro-cid-w5nwtgep><div class="gateway-scroll" data-astro-cid-w5nwtgep><svg class="gateway-svg" viewBox="0 0 720 326" role="img" aria-label="What the proxy knows about a request, and the four places it can send it. Metrics, traces and logs are all built from the same per-request record." data-astro-cid-w5nwtgep><g data-astro-cid-w5nwtgep><path class="arrow" d="M190.18799503427 47.30829924661666 C208.83858431574984 66.27744976225308, 221.76470030413103 89.40472755142488, 263.1736250875518 142.05660121161492" data-astro-cid-w5nwtgep></path><path class="arrow" d="M261.456398510281 140.092489773985 C261.8364086553247 137.17199932253632, 260.69960215180595 135.7232431146207, 260.21828889410074 129.82592372396246" data-astro-cid-w5nwtgep></path><path class="arrow" d="M261.456398510281 140.092489773985 C260.19774381331473 138.37722275765051, 257.40364247891597 138.1758927665263, 252.57277197717772 135.58061387648522" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M193.59233632031828 123.06651808377356 C214.9813726375727 134.60463898983784, 242.37586615988144 145.8395702508371, 263.0750010544434 156.17589903827758" data-astro-cid-w5nwtgep></path><path class="arrow" d="M262.4777008960955 154.01995542513205 C259.2220707735912 151.13938732516255, 257.7345494938388 148.40534500734486, 255.2033626232285 146.2671940898209" data-astro-cid-w5nwtgep></path><path class="arrow" d="M262.4777008960955 154.01995542513205 C257.8730619095733 154.13932155704362, 255.04806523372773 154.42538497233977, 251.32852632364347 155.01682444372256" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M192.59667760636657 198.82473692093043 C212.55978335335385 193.20990024304947, 231.62265440959018 182.83055700150317, 262.97637702133505 165.89519686494023" data-astro-cid-w5nwtgep></path><path class="arrow" d="M262.17900328190996 167.94742107627914 C259.31726611831914 168.46549131892615, 256.283466617919 167.79631426346398, 251.298939113711 167.00450432724278" data-astro-cid-w5nwtgep></path><path class="arrow" d="M262.17900328190996 167.94742107627914 C260.3259208675233 170.87810080623282, 258.3521687329323 172.60257909292037, 255.173775413296 175.75413468114445" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M191.60101889241486 274.58295575808734 C204.72781646309326 256.29323352188806, 219.85906505325715 237.57768780342303, 262.8777529882267 180.0144946916029" data-astro-cid-w5nwtgep></path><path class="arrow" d="M261.8803056677245 181.8748867274262 C259.68995521979235 182.81929135405082, 258.0126833063762 183.8569440879638, 252.4840103473802 186.4407148944801" data-astro-cid-w5nwtgep></path><path class="arrow" d="M261.8803056677245 181.8748867274262 C261.2431964545424 184.01659063216195, 261.1101263877716 186.2165458312919, 260.12952726430325 192.19540504700285" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M457.3800320154056 137.92541564349085 C479.77138205308563 113.80657987053506, 498.6213300400237 87.93243137848565, 526.5665109580383 45.450455465354025" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.8140096046217 46.37762469304725 C525.7700879351664 48.133670868162284, 522.8049650281904 49.59564096684006, 517.7906377383237 51.571503126605464" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.8140096046217 46.37762469304725 C527.8968404708871 49.7821606810104, 527.0729339956446 52.85579906163813, 525.4361546552468 57.32619327912821" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M456.03192438501867 153.42198923509568 C480.91378359416217 145.20770398085006, 503.7969300483698 131.6885889930185, 529.4972380878404 121.77973814290017" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.4095773155055 122.82659677052871 C524.0237860979134 123.152726282486, 519.9824005273811 122.14313927525899, 517.4551974336625 122.26986671063075" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.4095773155055 122.82659677052871 C525.3740219624502 126.15538248855847, 522.6535176765567 128.1284306401932, 521.3300337332475 131.01949706453243" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M459.0838167546317 168.9185628267005 C473.1082591805467 173.55116464822552, 486.0246041020239 182.52941972167233, 528.0279652176425 198.10902082044632" data-astro-cid-w5nwtgep></path><path class="arrow" d="M528.3251450263895 199.27556884801015 C526.9311288940784 196.8462348840175, 525.1340568468597 195.9723135312391, 520.8892518721882 190.3471306244715" data-astro-cid-w5nwtgep></path><path class="arrow" d="M528.3251450263895 199.27556884801015 C526.1252318134112 198.58976230072173, 523.5465576811888 199.48074888182316, 517.0144155726032 199.09676097837317" data-astro-cid-w5nwtgep></path></g><g data-astro-cid-w5nwtgep><path class="arrow" d="M457.73570912424475 180.01513641830533 C475.55480881223923 207.6369618726615, 496.9043522009859 231.65492356444707, 526.5586923474445 274.4383034979925" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.9207127372734 274.4045409254916 C527.0014496609499 272.2947673823051, 527.3328211667058 269.34229950909383, 525.4338090720687 264.04043440987573" data-astro-cid-w5nwtgep></path><path class="arrow" d="M527.9207127372734 274.4045409254916 C525.0120057694048 273.7607210860972, 523.3361417653571 272.3190756396199, 517.7882921551455 269.7951245623985" data-astro-cid-w5nwtgep></path></g><g class="box tone-plain" data-box="16 20 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M24.896209844574333 21.745407447591425 C66.03144430182874 20.39134581513703, 109.42789358757437 18.022462384179235, 184.51871459148825 16.87204572893679 C186.24539492589733 20.925134656205774, 191.57498970888554 19.3949042810748, 191.71938150785863 25.464765844121576 C193.72736113357172 34.81621797606349, 195.41006766843424 47.70124741978943, 189.57134906984865 62.590950664505364 C189.37947339750826 70.29370445472499, 188.20773402986427 72.59602224491536, 180.97952633835376 71.1158786740154 C142.50680700801314 74.8136108995229, 107.09639404676855 78.17339301116765, 20.526362594589592 76.84880343414844 C18.265324474001925 73.21101788021625, 14.644095918163657 71.68739901122947, 16.19056977890432 68.99379749037325 C19.223270194444808 55.6663493514061, 12.913450865659865 49.47319184876978, 17.41634713150561 26.892384907230735 C15.281839165464044 19.925022781516116, 15.574686564380926 23.428482564911246, 24.311856934800744 18.04609976671636 C24 20, 24 20, 24 20" data-astro-cid-w5nwtgep></path><path class="stroke" d="M25.836270094290377 20.593721490725876 C55.5626227799803 18.16388969771564, 91.93370240963995 20.81962110154331, 185.4792086724192 19.681826346740127 M184 20 C188.9986850940933 18.594843643531203, 194.09751689471304 23.50469136002163, 193.83958349265157 30.13477378450334 M190.00697231851518 28.560787046328187 C193.04340967283025 36.03611230626702, 192.2336106811501 44.96621089689434, 190.695360988006 66.97025203742086 M192 66 C191.90593077503144 71.31777487633128, 190.71105538768074 72.02128540314735, 185.4360983427614 73.90310343541205 M184.27901967801154 74.15887729488313 C131.10993530191482 73.90017564348877, 79.20333910025656 74.92979582600296, 23.311101246252655 75.36825786195695 M24 74 C19.821651022012038 73.84981687627733, 17.710434782877563 69.73073761624595, 14.775254524126648 64.71113411746919 M14.063482492789626 66.36340944804252 C15.523124227281661 49.35797982513904, 15.34199917053804 38.7848503883928, 18.13750234209001 27.375555026903747 M16 28 C16.86055915914476 22.317837743336955, 19.1457086181889 21.834041929617523, 25.816703670844436 22.10289533175528 M24 20 C24 20, 24 20, 24 20" data-astro-cid-w5nwtgep></path><text class="title" x="104" y="43" text-anchor="middle" data-astro-cid-w5nwtgep>Parsed request</text><text class="sub" x="104" y="62" text-anchor="middle" data-astro-cid-w5nwtgep>caller, model, tools</text></g><g class="box tone-plain" data-box="16 96 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M26.08265757896006 95.16399398110806 C62.02549032904208 98.65030612282455, 98.49703744985163 93.8251675658673, 187.68969804383815 95.41427411101759 C189.49707405505083 95.92837802432477, 192.7356121812016 100.20226544799904, 190.42561292983592 106.76173610948027 C191.56229500759022 121.17797049954534, 189.63800789106267 134.60334229283035, 192.3457538511604 142.2841493640095 C189.21908017657697 148.35253688034913, 192.5077513323476 151.1312304172665, 182.17395010255277 149.54540032483638 C135.01648275591432 149.84601598732172, 91.90631218291817 150.0472045635432, 23.509311774745584 153.18867874406277 C21.997025056059165 146.92981436513364, 15.06921936608851 148.8213537917783, 13.91165465451777 141.88182822726668 C15.885039909090846 128.4271607041359, 16.380146331991998 121.27375096939504, 13.262172034010291 102.70625371076167 C16.258037879690526 98.0131572081397, 20.711594111348195 97.8926822219044, 22.772872176393868 95.7128267083317 C24 96, 24 96, 24 96" data-astro-cid-w5nwtgep></path><path class="stroke" d="M25.520221197232605 95.39741161502897 C60.183269565925 95.59147139914334, 95.70648601017892 97.47701234944165, 183.59929685555397 96.05851444639265 M184 96 C191.4677998141696 94.03149644769728, 192.76502679549156 98.07511184054117, 191.7508418198675 102.08548682369292 M191.41097047962248 103.75602185688913 C193.63080523684246 116.52827856764198, 190.74584142639858 129.66589134223761, 193.2636840287596 144.0917522545904 M192 142 C190.03266822732985 147.46133477253218, 190.49080490109822 151.11004757843912, 183.77308133281767 148.00901644192635 M181.88173148594797 150.66055819429457 C135.68344163261355 147.9886388797313, 91.03966799937189 151.0723491568118, 23.060763275250793 149.70405963100492 M24 150 C20.262305835510293 151.09831925071776, 17.36855139695108 147.07781555888553, 17.462448238953947 142.23894254602493 M15.49204003252089 143.46440981589257 C14.16966368115321 133.85998596847057, 18.031209041241556 123.06800070442259, 15.872171718254686 102.40101187191904 M16 104 C17.22473822273314 99.60541621806722, 17.446262322242063 97.46189027987421, 24.044069403782487 98.0741899844259 M24 96 C24 96, 24 96, 24 96" data-astro-cid-w5nwtgep></path><text class="title" x="104" y="119" text-anchor="middle" data-astro-cid-w5nwtgep>Response stream</text><text class="sub" x="104" y="138" text-anchor="middle" data-astro-cid-w5nwtgep>tokens, first token time</text></g><g class="box tone-plain" data-box="16 172 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M27.26910531334579 168.5825805146247 C90.01953635625541 176.90926643051208, 151.5661813121289 177.22787274755538, 183.26068149618806 173.95650249309838 C192.7487531842043 170.9316213924438, 193.8962346535176 173.40962661492327, 189.13184435181319 180.45870637483895 C189.3972288816087 192.3397230230272, 191.46594811369107 198.70543716587125, 195.12015863247217 214.37734806351364 C189.05868695564567 226.41136930597327, 189.20776863483093 229.6664385896176, 183.3683738667518 227.97492197565734 C127.52615850381554 224.87842107512057, 76.71623031906782 229.52101611591877, 26.492260954901575 229.52855405397713 C18.1287256381164 228.24861085005105, 15.494342814013361 225.9553085723271, 19.23273953013122 214.76985896416008 C20.14680962373689 201.1879720568657, 19.84684179832414 193.0743100900203, 16.707996936514974 178.5201225142926 C17.23423659391701 176.10129163476327, 18.248501658315462 172.35688187889755, 21.23388741798699 173.37955364994704 C24 172, 24 172, 24 172" data-astro-cid-w5nwtgep></path><path class="stroke" d="M25.204172300174832 170.20110173933207 C60.403916351869704 169.49905310057102, 99.47926961071789 170.61440359734, 186.1193850386888 172.4352025460452 M184 172 C189.53691453424594 173.86814925186337, 191.43253669627012 172.6455323210607, 194.0621001470834 178.4361998628825 M192.81496864072977 178.95125666745008 C189.81820080085473 189.42044482901693, 193.6580721716471 199.16557178758086, 191.4320070695132 216.8132524717599 M192 218 C192.55940567962824 223.6048946687331, 190.27055441451571 225.7988097537309, 182.11006432287394 226.51492944844068 M183.8844432938844 227.162239093706 C140.25694796331226 225.59710211597383, 98.47599689848721 226.33490248762072, 22.81042530424893 224.0398614000529 M24 226 C20.702960649008553 223.94682162515818, 17.026668011024594 224.42489350152513, 15.749641953781246 219.76675097458065 M16.920597572252156 216.16541018374264 C17.216203135024756 206.3619921118021, 16.320418911945076 192.15115102045237, 18.00684109441936 181.82646871693433 M16 180 C17.58891728632152 172.49299469279745, 20.146816026295227 173.08973863013088, 22.271435136720537 174.04548463709654 M24 172 C24 172, 24 172, 24 172" data-astro-cid-w5nwtgep></path><text class="title" x="104" y="195" text-anchor="middle" data-astro-cid-w5nwtgep>Price catalogue</text><text class="sub" x="104" y="214" text-anchor="middle" data-astro-cid-w5nwtgep>rate per token</text></g><g class="box tone-plain" data-box="16 248 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M20.85555304773152 249.60116704814135 C78.41358238346875 247.5682267381996, 140.63532517440618 253.03057792924346, 186.43166494853796 244.89873087517918 C188.4004323133578 245.9348647605628, 195.05685712583363 254.2169877818475, 195.43807577379047 254.15567664019764 C196.27616275562718 263.501475546509, 194.7378883363195 270.40753203891217, 190.29456341378392 294.0705467630178 C188.8982937347144 296.8702017315974, 185.90778593731423 300.6016467619687, 184.5627976309508 298.8044436264783 C120.03583425171674 307.51082616291944, 61.52614845521748 301.39482766829434, 21.875210135057568 298.26842936389147 C21.86042622017364 301.96740733496847, 15.919466261938215 303.0892633528759, 16.953824405744673 295.2578897010535 C16.808579338382927 289.14878340959547, 15.713537264656274 280.07486921064555, 12.553821839019657 254.33399131782352 C18.210435308143495 254.18942606138685, 15.785409205282729 246.8210815358907, 27.29490265958011 251.04628059156238 C24 248, 24 248, 24 248" data-astro-cid-w5nwtgep></path><path class="stroke" d="M24.88812340311706 249.40479186363518 C60.624563137814405 246.92663480199872, 103.25205321125686 247.27179484523833, 184.23947322182357 248.8118906456977 M184 248 C187.60602925432227 249.30480205602944, 190.10004659704865 251.61595280158022, 191.97335847429932 254.78691290207206 M189.8189668018371 254.146491478011 C191.24159636486695 269.91261109039186, 193.0063029168956 283.8652522329241, 194.00033011026682 293.93475268892945 M192 294 C190.68614313192666 299.748454564934, 190.0503039279332 300.4875719290227, 184.84704731293021 300.620842454955 M185.88715510182084 303.6639199931175 C149.230454294011 304.08556535221635, 110.31232579760254 302.4774558184296, 22.560087333247065 302.7756631691009 M24 302 C16.743615462506813 301.1953239995986, 16.68478462509811 297.37197144416467, 14.036835668608546 292.8945594031364 M13.94915511198342 293.2664105515927 C15.862742588896303 286.4639982551336, 14.609628782648592 276.4343013364822, 15.741510470584036 256.8519255619496 M16 256 C17.953096349909902 249.7805731675277, 18.447369730348388 248.71758698038758, 24.89880086965859 250.01677928976716 M24 248 C24 248, 24 248, 24 248" data-astro-cid-w5nwtgep></path><text class="title" x="104" y="271" text-anchor="middle" data-astro-cid-w5nwtgep>Policy outcomes</text><text class="sub" x="104" y="290" text-anchor="middle" data-astro-cid-w5nwtgep>authz, limits, guardrails</text></g><g class="box tone-accent" data-box="262 118 196 86" data-astro-cid-w5nwtgep><path class="fill" d="M269.71909620575605 116.89294805116951 C329.3903955403715 120.77536580163985, 391.9798326160759 120.70093165237456, 449.1789783578366 120.46431113071739 C458.75918566597005 118.91794870682061, 460.30202693752943 122.20896815049151, 457.5625908594578 124.62337688989938 C460.92946111066266 142.03659101948142, 455.04224925143643 166.08674482740463, 457.0846201021224 196.09694955162703 C454.23838585205374 203.65679782045385, 458.08759112743036 200.3779788594693, 448.25180658884346 207.35585006289185 C400.6745751518756 207.2060752266273, 347.2160771783441 208.0165184729919, 273.40384242348375 206.47762398310005 C261.91691538306577 204.7557892996818, 264.7052849393338 204.94263991502424, 265.7872882228345 194.1898044425994 C265.41745452137667 168.17548697590829, 263.9349442765303 142.03239652104676, 261.06957907266917 129.6514168124646 C260.515646000579 122.21476061555246, 261.9096733330439 118.77479269318283, 268.34095447845755 115.41362962536513 C270 118, 270 118, 270 118" data-astro-cid-w5nwtgep></path><path class="hatch" d="M264.239832857435 119.72410385779327 C264.239832857435 119.72410385779327, 264.239832857435 119.72410385779327, 264.239832857435 119.72410385779327 M266.3194595856857 129.33587580401823 C267.0366908387661 126.85835426729808, 269.57915437234175 124.80772805219128, 272.8584602917244 121.39787920784073 M265.09098379170496 139.53099307456327 C268.48821359944156 137.04325146851997, 271.0270296481552 132.18403701012383, 283.616986601295 118.51016527353423 M265.93806938356806 148.72976641614164 C273.76091060126555 141.9801131810788, 279.7607405653056 134.07038260425847, 293.2123831485476 122.10569448775948 M266.12749246008894 162.301261672667 C281.88594807768663 146.43682957616525, 293.0735725466644 127.28442722327435, 301.95466549169157 120.22547717020018 M263.99598897018785 170.8264691735243 C284.88655413014953 150.9873525639569, 297.98179807561695 131.86975134541032, 310.57664492373266 119.20343801074533 M266.6384354088684 181.48867924232846 C282.09998629220695 163.46311693447984, 298.66727199681776 141.58687533797342, 318.0871033695148 121.95187114389253 M262.18755193419395 197.72313165147884 C289.2624045712374 168.5362277649556, 312.5139883734298 138.26101132276722, 326.4194814517253 120.38307431022047 M263.7592740638247 201.75172967026626 C284.1758607662486 182.64649417181846, 303.55776621484966 161.1653975415544, 338.90796478554614 120.17087795633 M273.0031779540868 207.1258011806627 C295.38916811181446 180.61248589970876, 319.3709765160064 154.56681620047524, 344.67750161924437 122.49217418696607 M278.98884661353014 209.9464579532981 C309.39649111036664 172.5408366268219, 340.18264900477294 137.48001328279236, 357.0095514445572 118.89799066400855 M288.88942382961363 209.31805230252553 C306.9796636501941 188.53119136835505, 325.04524655866567 168.69071942833023, 367.644545216999 118.4911769865407 M299.4383262699179 206.79654501170728 C320.92068487622015 185.00041520996234, 340.274050030314 164.469029169757, 377.0710660893483 119.0890029390925 M308.6213098876356 208.40755264619006 C325.6583493680529 189.6297668405973, 339.68838921871946 173.8224679196191, 384.13494682372703 120.68472892017107 M316.99061368881655 209.10003825832624 C340.0562834965054 182.131197322695, 361.4224109550692 158.61034626945028, 391.60746667469107 122.49925158807778 M328.8594727938619 205.80669468221487 C345.18713665774646 190.11376985807385, 363.1758970628058 169.33357777447853, 403.80738998013766 119.20592558341573 M334.4643647380267 206.95452824031938 C355.2085657621677 187.48715619405377, 376.7514382281979 162.9413159648397, 411.7577302513669 121.08995487268325 M344.47254400203036 208.38457774682672 C367.15062827305644 180.1230341947864, 391.43073925992354 156.50473249322684, 418.9281710729497 122.84765027705586 M355.0264904973196 207.34464863918265 C381.57181579808645 175.64796989173846, 409.28215210536916 146.33557588266763, 430.95341199515696 122.26100292962754 M365.26100392785014 208.95125056058407 C378.43662787336837 188.356377084401, 394.0961912052168 169.837356218873, 439.81475836388177 121.3203644268728 M373.3804211424769 205.94841459163476 C399.00639974688596 176.17886528241831, 426.23431567060163 147.03742621536998, 449.53114520684255 122.03845777062945 M382.1204458330401 209.4890495492682 C411.3414707855391 175.5913386055666, 440.0793462463327 143.03371612310173, 459.22329198965275 123.06460758364773 M392.2346649742798 207.97001310939442 C416.8623169862132 182.6586865579132, 438.48180711556915 156.14244045410675, 461.98455102229985 129.8091490846354 M402.48513485431886 209.8103892636603 C413.90117682472 193.2189142171919, 428.2249082497752 174.06582803063054, 462.59066726620915 140.77652734850847 M411.71530841850927 210.12730307918054 C424.2060445651326 191.02548118478984, 439.93287945137587 171.06710369889714, 458.649446760386 150.05165927514642 M419.1155080034053 210.17026237954167 C433.7114532120324 191.2772939760604, 447.5566918657293 175.58272071758427, 459.0340486600799 160.30012791778077 M427.5785160259468 209.03931526271177 C435.6085649105484 198.2650133681682, 441.5114012289282 191.97299689487608, 461.6617626187114 172.61079353487133 M436.08567416701806 209.47873969769353 C442.8784170561568 203.05338359144778, 448.3682047144195 196.246180500566, 459.1748280489458 179.72234489635477 M450.2810777786315 205.51478276844773 C454.2257369511724 201.22943791775342, 455.1034992673785 199.47596324638596, 458.8493439511514 193.0897267627313" data-astro-cid-w5nwtgep></path><path class="stroke" d="M271.5439385641366 118.25842943899333 C322.25969437621535 116.16547153424472, 372.29046369232236 116.76581806372852, 449.9932989466935 120.13345584385097 M450 118 C455.839469189321 116.48390438072383, 459.74836192019285 119.44491629513603, 460.04703853018583 127.79689059965312 M458.7610536646098 127.22144437916577 C458.39713694157075 140.3787355430424, 459.294269970078 156.00293230079114, 458.53581456653774 197.1049413431436 M458 196 C459.7627462577075 199.25793913093707, 453.17978946280977 204.68382595665753, 449.82357488386333 206.183218966797 M451.68130336888134 204.1949192713946 C396.4165273617953 204.24539450559766, 341.1017624173313 203.95847411308438, 268.63073966391386 205.23431678526103 M270 204 C265.9150993494938 204.694032747671, 262.0547628272325 200.3897666723778, 263.3055413354188 194.58580200187862 M262.9830506991595 194.84029912836849 C262.84947798712176 168.867500397563, 263.58873862488196 142.69230794422327, 263.01036630384624 127.79185296185315 M262 126 C259.9022294830531 120.7860431222866, 263.08755589636667 118.34400684721768, 269.33432161323725 118.23859257586301 M270 118 C270 118, 270 118, 270 118" data-astro-cid-w5nwtgep></path><text class="title" x="360" y="157" text-anchor="middle" data-astro-cid-w5nwtgep>One record per request</text><text class="sub" x="360" y="176" text-anchor="middle" data-astro-cid-w5nwtgep>fields chosen with CEL</text></g><g class="box tone-plain" data-box="528 20 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M536.2764524783939 19.037584552541375 C600.7037935640662 21.517372178509834, 662.3733065094799 20.5789971704036, 696.7535745348781 22.19637310244143 C704.5329098985841 19.56038121916354, 702.3618302430957 24.57433114188413, 705.1260279502719 27.295187577977778 C707.1383933496438 45.18642919585109, 704.3289520573579 59.717692484334115, 702.9838844511657 67.4863422241062 C704.6826154682785 68.2646026061227, 702.2324001484861 76.85423423908651, 699.2254998300225 70.90229501388967 C660.738036885485 76.49905239351094, 627.0203500594944 74.61151089675725, 535.0917492713779 76.22907868362964 C529.2015302425871 75.99967325665057, 526.6277717795223 74.10490265426536, 527.0571374859661 69.48358506895602 C528.2602295478918 48.78737291097641, 525.5054303607084 34.053117671981454, 525.8496741387993 30.42035398148 C527.1532337997108 21.215412510062258, 533.9772732152293 21.088705667480827, 534.107040021196 19.728863152489065 C536 20, 536 20, 536 20" data-astro-cid-w5nwtgep></path><path class="stroke" d="M534.5898478034884 18.543322187289597 C572.6534883920103 20.762005027458073, 609.112930143252 21.201119609996677, 695.3165723923594 21.46595157943666 M696 20 C700.9274855816117 18.12317663989961, 703.8595845941454 20.674610660100978, 706.1486909870058 26.26263375841081 M704.8209040697664 27.460351694002746 C702.6405464097 36.926413629204035, 704.2805368467309 45.8889481138438, 705.74303602539 67.29198160208762 M704 66 C702.2056260760874 73.50965214607616, 700.0187432424476 74.22172285355627, 695.6439143713563 76.19061974324286 M695.3716751459986 73.33097249828279 C634.945362681523 71.75607677035033, 569.1482376102358 74.03988091282547, 537.9142028812319 74.48727994523942 M536 74 C531.9120878620694 74.52652328573167, 529.405525553599 69.45733111066123, 527.0902366522699 67.2134417232126 M527.7538150008768 66.80390732325614 C529.9511533305607 56.24010491669178, 527.1656184837781 44.06592691503465, 528.99898048006 30.18675297535956 M528 28 C527.3375341232866 23.976331834370892, 530.3139769172916 18.91310792006552, 536.7528735812754 17.960641742125155 M536 20 C536 20, 536 20, 536 20" data-astro-cid-w5nwtgep></path><text class="title" x="616" y="43" text-anchor="middle" data-astro-cid-w5nwtgep>Metrics</text><text class="sub" x="616" y="62" text-anchor="middle" data-astro-cid-w5nwtgep>Prometheus on :15020</text></g><g class="box tone-plain" data-box="528 96 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M537.4629002127797 92.45617108605802 C589.0978395912796 99.77633248619736, 651.4424503717571 96.38170235209168, 692.324557987228 93.13860148452223 C700.1845890277376 94.56362458728253, 703.5224527154118 97.78169230880837, 703.8322593722493 100.99215784333646 C704.9733272236623 116.34818171933294, 706.1568922799863 131.41978735737504, 705.7582892324775 139.57954092361032 C704.5222222473473 146.32343503174684, 698.9324174509694 147.78944241143762, 692.8199235942215 149.33181666471063 C653.2477126333863 151.53145748130976, 611.8302681956441 154.0853224491328, 538.0746984515339 152.56895399354397 C532.9332308246443 149.71846974156796, 527.0528952274472 143.63885743481418, 524.7782223615795 142.37161580584944 C524.9219992625377 129.1481842637062, 528.9721258270405 121.05367679260671, 529.295499041304 106.23422278501093 C528.1294325139373 99.30354693668585, 531.5141807621966 95.55290532447398, 532.5680552627891 97.3955900941044 C536 96, 536 96, 536 96" data-astro-cid-w5nwtgep></path><path class="stroke" d="M534.2737989064306 97.7470123115927 C572.874135177955 94.66958672888576, 608.4857137437909 94.33851085789502, 697.8366605754942 97.84263967908919 M696 96 C703.396600301688 97.95982944406569, 702.527094494924 99.64503114062052, 704.0599493142217 102.61334679760039 M701.8249022308737 102.65558650456369 C703.2279419737123 117.418579890579, 702.7927675919793 130.58862855918707, 703.9113590661436 140.01348181925715 M704 142 C704.7323635283858 145.25321204227706, 699.7984927558651 148.91048502884806, 693.9808973614126 150.29653274975718 M697.3743869539351 149.83265339769423 C639.5188690122217 149.36454000659288, 580.9845665093511 149.30243424363437, 537.66386491023 148.8230817142874 M536 150 C532.3527426755676 151.7750256601721, 529.0636421676725 146.80440905330082, 529.7774303670973 140.34125015176832 M529.1823725406081 143.9049076911062 C528.5976927844323 128.74211106002332, 529.8548283544816 113.14907723106444, 526.7336498562247 105.21220982037485 M528 104 C527.7017131868749 96.86391030910114, 528.6145306213448 94.5409562703222, 534.9802393142133 93.93193639479577 M536 96 C536 96, 536 96, 536 96" data-astro-cid-w5nwtgep></path><text class="title" x="616" y="119" text-anchor="middle" data-astro-cid-w5nwtgep>Traces</text><text class="sub" x="616" y="138" text-anchor="middle" data-astro-cid-w5nwtgep>OTLP, GenAI conventions</text></g><g class="box tone-plain" data-box="528 172 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M538.6493479471653 173.47475761957466 C585.0918856184929 178.03529279388485, 632.9115942340344 172.18440753377973, 695.4955414395779 171.680829866603 C703.4362681568911 169.56686795540153, 704.6830751877278 170.9890534757326, 702.5384907942265 182.28912810869514 C702.8082610976808 187.50993424281478, 700.3848325026147 203.12188223041593, 700.9326940137893 219.27273962311446 C704.361829026416 224.38226745737097, 703.2324347534528 226.32465058378875, 694.0143473584205 227.76133831553162 C645.7573883812875 226.5638625691086, 596.6401863317936 225.95913400150837, 533.45764763169 228.90882930345833 C529.0649314067016 223.43726622648538, 527.478018675372 220.772812215363, 530.099307237193 215.25964654274284 C529.1837689771838 209.50899561643598, 524.8388212933727 192.85423591323197, 525.1413239438086 182.04809158854187 C529.1056312281638 177.3916813633094, 529.0510883091638 170.01710498146713, 538.6290705043823 175.06231703571976 C536 172, 536 172, 536 172" data-astro-cid-w5nwtgep></path><path class="stroke" d="M533.9577500093728 172.5507024358958 C573.0947819638998 172.09716843031347, 612.25849734433 170.99590210579336, 695.9567487586289 169.81932777874172 M696 172 C701.4657150217643 173.39648224823176, 705.5946043957025 174.21545162114003, 701.9712076414377 178.96405983678997 M703.228900391981 177.85082131512462 C703.8153375377245 190.31074615195394, 705.7049983372278 200.08830900453032, 702.0796821068973 217.13498203642666 M704 218 C702.8591009806842 221.39677193847797, 699.5782422692826 227.99924720413983, 696.7178803514689 224.40244575627148 M694.9770987618715 226.33433429710567 C644.0923753429204 223.45300324283542, 592.8208954084664 225.44498757444325, 537.4135269392282 227.55888348333536 M536 226 C532.7933974890659 224.62352803461255, 528.7217587817461 224.15148699594042, 528.0646240819245 217.86905858032407 M526.2109300803393 216.60590805895626 C527.2442322383039 208.8441172033548, 528.1440382251851 201.83222754709422, 528.8683192323894 180.23766666539012 M528 180 C528.0658922504633 174.15148878383138, 531.315084325398 170.1688046205789, 537.6076050471514 169.9032310474664 M536 172 C536 172, 536 172, 536 172" data-astro-cid-w5nwtgep></path><text class="title" x="616" y="195" text-anchor="middle" data-astro-cid-w5nwtgep>Access logs</text><text class="sub" x="616" y="214" text-anchor="middle" data-astro-cid-w5nwtgep>stdout or OTLP</text></g><g class="box tone-plain" data-box="528 248 176 54" data-astro-cid-w5nwtgep><path class="fill" d="M532.235795681551 246.8933441530913 C581.0859316457063 242.6142531015724, 621.9807380963117 241.9071127154678, 698.6665248919278 250.2230582486838 C699.0879472860446 244.57011132352054, 705.8436976600439 251.79641464265683, 701.2447222162039 255.98609837405382 C700.6431949716994 266.2716867662966, 702.2127727252432 274.82397710345685, 703.707098795101 291.3659383226186 C704.2014358054846 302.44109988299505, 699.9324520559361 304.8598587561399, 695.2087711226195 298.5908599663526 C638.2670641291886 301.59626765690746, 581.4501044679433 305.43294555388394, 536.4405968118459 305.2487046133727 C532.7966319887588 304.75606271140276, 527.9031421232969 297.90676699591177, 527.8203921128064 295.74767727963626 C525.8455386918299 282.2698069691658, 528.3055167597048 264.6547950338572, 528.5871488463133 257.8619603920728 C530.0818299423903 247.879815789933, 534.1879958561311 244.48130463846027, 537.0900857459753 245.1290439773351 C536 248, 536 248, 536 248" data-astro-cid-w5nwtgep></path><path class="stroke" d="M538.0417011123151 247.3543925601989 C577.7154287498445 249.52475013174117, 616.031280944869 247.6532933536917, 694.0768369417638 246.19601587839423 M696 248 C699.5348297418406 248.83313505239784, 704.2621142964811 248.78587210165958, 704.2824659686536 255.31477287597954 M704.6328985530884 257.4460561256856 C705.2387331017368 270.8029124133289, 705.0532290824764 284.7879894498736, 704.6480051476508 294.2564822535962 M704 294 C705.3858384329826 297.54033183467885, 699.3579917827001 302.6880093794316, 695.0548633415252 302.9083587627858 M696.9798105698079 302.8360151965171 C648.6658816736192 301.941466479078, 604.6572243075818 301.5875409052521, 537.1631889682263 301.89468525238334 M536 302 C528.8340523025641 301.87203040905297, 528.3798753958196 301.49856493858, 526.3518177967519 295.3968670088798 M527.6394876200706 293.7069084268063 C525.8907716921753 281.3461233466864, 526.4332480958886 270.91537786312404, 526.602988608554 255.26312351040542 M528 256 C528.4300713140517 251.43906725856164, 529.6156380294511 250.19665297083557, 535.8349707800895 245.874525700137 M536 248 C536 248, 536 248, 536 248" data-astro-cid-w5nwtgep></path><text class="title" x="616" y="271" text-anchor="middle" data-astro-cid-w5nwtgep>Log store and UI</text><text class="sub" x="616" y="290" text-anchor="middle" data-astro-cid-w5nwtgep>SQLite or Postgres</text></g></svg></div><figcaption data-astro-cid-w5nwtgep>What the proxy knows about a request, and the four places it can send it. Metrics, traces and logs are all built from the same per-request record.</figcaption></figure>
+<h3 id="metrics">Metrics</h3>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/observability/metrics/">Metrics</a> follow the OpenTelemetry GenAI semantic conventions and are exposed in Prometheus format on port 15020. These are the ones I’d put on a dashboard first:</p>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>What it tells you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agentgateway_gen_ai_client_token_usage</code></td>
+<td>Tokens by type: input, output, cache read, cache write</td>
+</tr>
+<tr>
+<td><code>agentgateway_gen_ai_server_request_duration</code></td>
+<td>End to end time for a model call</td>
+</tr>
+<tr>
+<td><code>agentgateway_gen_ai_server_time_to_first_token</code></td>
+<td>How long the user stared at a blank screen</td>
+</tr>
+<tr>
+<td><code>agentgateway_gen_ai_server_time_per_output_token</code></td>
+<td>Generation speed once it starts</td>
+</tr>
+<tr>
+<td><code>agentgateway_gen_ai_server_inter_chunk_latency</code></td>
+<td>Gaps between stream chunks, for “it stutters” complaints</td>
+</tr>
+<tr>
+<td><code>agentgateway_gen_ai_client_cost_usd_total</code></td>
+<td>Spend in US dollars</td>
+</tr>
+<tr>
+<td><code>agentgateway_guardrail_checks_total</code></td>
+<td>Guardrail runs by phase and action</td>
+</tr>
+<tr>
+<td><code>agentgateway_mcp_requests_total</code></td>
+<td>MCP calls by server, tool, method and outcome</td>
+</tr>
+</tbody>
+</table>
+<p>The LLM metrics are labelled with the provider, the model requested and the model that responded, plus the gateway, listener and route. You can add your own labels with CEL, a team name from a JWT claim for example, which is what turns “tokens used” into “tokens used by whom”. Mind the cardinality when you do. A label per user on a histogram is a fast way to make your Prometheus admin sad.</p>
+<h3 id="cost">Cost</h3>
+<p>Cost deserves its own section. The binary embeds a model catalogue with per-token prices, and at the time of writing it covers more than 1,100 models across 23 providers, including separate rates for cached input and for provider service tiers. The gateway multiplies the token counts by those rates and attaches the result to the log line, the span and the cost metric. You can refresh the catalogue without a rebuild and override prices for anything you’ve negotiated. Getting a dollar figure per team per model out of a Grafana panel, without anyone writing a spreadsheet, is the feature I’d show a finance person first.</p>
+<p>The mechanics are simple. Your own prices go in a catalogue file that’s merged over the built-in one. On Kubernetes that file is a ConfigMap referenced from the Gateway’s <code>AgentgatewayParameters</code>, and it’s picked up without a restart. This is also how self-hosted models get a price. A model you run yourself has no list price, so you add an entry with whatever your GPUs cost you per token and it flows into the same metric and the same log field as everything else. The gateway also counts how often a price lookup misses, which is a nice early warning that someone has started using a model nobody priced.</p>
+<h3 id="tracing">Tracing</h3>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/observability/traces/">Tracing</a> exports OTLP over gRPC or HTTP. LLM spans carry the model, the request parameters, token usage, cost and guardrail results. MCP spans are named after the method and carry the tool and target server.</p>
+<p>Sampling is three settings, one for each situation a request can arrive in:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">apiVersion</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">agentgateway.dev/v1alpha1</span></span>
+<span class="line"><span style="color:#85E89D">kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">AgentgatewayPolicy</span></span>
+<span class="line"><span style="color:#85E89D">metadata</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">tracing</span></span>
+<span class="line"><span style="color:#85E89D">spec</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  targetRefs</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">    - </span><span style="color:#85E89D">group</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">gateway.networking.k8s.io</span></span>
+<span class="line"><span style="color:#85E89D">      kind</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">Gateway</span></span>
+<span class="line"><span style="color:#85E89D">      name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">ai-gateway</span></span>
+<span class="line"><span style="color:#85E89D">  frontend</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">    tracing</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      backendRef</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">        name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">otel-collector</span></span>
+<span class="line"><span style="color:#85E89D">        port</span><span style="color:#E1E4E8">: </span><span style="color:#79B8FF">4317</span></span>
+<span class="line"><span style="color:#85E89D">      protocol</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">GRPC</span></span>
+<span class="line"><span style="color:#85E89D">      randomSampling</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;true&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      clientSampling</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;true&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      parentNotSampled</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;false&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      resources</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">service.name</span></span>
+<span class="line"><span style="color:#85E89D">          expression</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;&quot;agentgateway&quot;&#39;</span></span></code></pre>
+<p><code>randomSampling</code> applies when the request arrives with no trace context, and it’s off unless you set it. <code>clientSampling</code> applies when the caller already sampled the trace, and defaults to keeping it. <code>parentNotSampled</code> covers a caller that explicitly decided against sampling. Each one is an expression, so the decision can depend on the request.</p>
+<p>Because the spans use the GenAI conventions, they drop into LLM observability tools without translation. The docs have setup guides for <a href="https://agentgateway.dev/docs/kubernetes/latest/integrations/llm/observability/">Langfuse, LangSmith, Arize, Braintrust, Datadog and others</a>.</p>
+<h3 id="logs">Logs</h3>
+<p><a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/observability/access-logs/">Access logs</a> work the same way as everything else here: you choose the fields with CEL. This is the relevant fragment of a frontend policy:</p>
+<pre class="astro-code github-dark" style="background-color:#24292e;color:#e1e4e8;overflow-x:auto" tabindex="0" data-language="yaml"><code><span class="line"><span style="color:#85E89D">frontend</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">  accessLog</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">    filter</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;response.code != 200&#39;</span></span>
+<span class="line"><span style="color:#85E89D">    attributes</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#85E89D">      add</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">http.useragent</span></span>
+<span class="line"><span style="color:#85E89D">          expression</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;request.headers[&quot;user-agent&quot;]&#39;</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#85E89D">name</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">team</span></span>
+<span class="line"><span style="color:#85E89D">          expression</span><span style="color:#E1E4E8">: </span><span style="color:#9ECBFF">&#39;jwt.team&#39;</span></span>
+<span class="line"><span style="color:#85E89D">      remove</span><span style="color:#E1E4E8">:</span></span>
+<span class="line"><span style="color:#E1E4E8">        - </span><span style="color:#9ECBFF">response.code</span></span></code></pre>
+<p>The LLM-specific variables are the useful ones. <code>llm.requestModel</code> is what the client asked for and <code>llm.responseModel</code> is what answered, which aren’t the same once aliases, virtual models or failover are involved. There’s <code>llm.provider</code>, the token counts (<code>llm.inputTokens</code>, <code>llm.outputTokens</code>, <code>llm.cachedInputTokens</code>, <code>llm.reasoningTokens</code>), <code>llm.timeToFirstToken</code>, <code>llm.finishReasons</code>, <code>llm.toolCalls</code> and <code>llm.cost.total</code>.</p>
+<p>Prompts and completions are off by default. They’re only recorded if you add a field that references <code>llm.prompt</code> or <code>llm.completion</code>, which is the right way round: nobody ends up storing customer conversations because they forgot to untick a box.</p>
+<p>Logs go to stdout, to an OTLP endpoint, or to a SQLite or Postgres table that the built-in <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/observability/ui/">UI</a> can search.</p>
+<h3 id="tracing-a-single-request">Tracing a single request</h3>
+<p>The debugging tool I enjoyed most is <code>/debug/trace</code> on the admin port. You give it a CEL expression that selects a request, and it streams back what happened to the next matching one: which policies ran, what each expression evaluated to, what the body looked like at each step. It’s <code>tcpdump</code> for policy decisions, and it’s wrapped by <code>agctl proxy trace</code> if you’d rather not curl things at 2am.</p>
+<h2 id="functional-and-non-functional-features-at-a-glance">Functional and non-functional features at a glance</h2>
+<p>That was a lot of ground across three posts, so here it is in one place.</p>
+<table>
+<thead>
+<tr>
+<th>Functional</th>
+<th>What you get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LLM gateway</td>
+<td>One API across providers, format translation, virtual models, failover</td>
+</tr>
+<tr>
+<td>MCP gateway</td>
+<td>Federation, stdio/SSE/streamable HTTP, OpenAPI to MCP, per-tool authorization</td>
+</tr>
+<tr>
+<td>A2A gateway</td>
+<td>Agent-to-agent proxying with agent card rewriting</td>
+</tr>
+<tr>
+<td>Authentication</td>
+<td>JWT, API keys, basic, mTLS, OIDC, MCP OAuth</td>
+</tr>
+<tr>
+<td>Authorization</td>
+<td>CEL rules at connection, request, model and tool level, plus <code>ext_authz</code></td>
+</tr>
+<tr>
+<td>Guardrails</td>
+<td>Regex detectors, cloud moderation services, webhooks, streaming support</td>
+</tr>
+<tr>
+<td>Rate limiting and budgets</td>
+<td>Requests or tokens, local or global, dollar budgets per key</td>
+</tr>
+<tr>
+<td>Telemetry</td>
+<td>OTel GenAI metrics, traces and logs, cost per request</td>
+</tr>
+<tr>
+<td>Classic traffic management</td>
+<td>Everything in Gateway API, plus mirroring, compression, fault injection</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Non-functional</th>
+<th>How it’s achieved</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Performance</td>
+<td>Rust, separate data plane runtime, bodies buffered only when a policy needs them</td>
+</tr>
+<tr>
+<td>Config scalability</td>
+<td>Delta xDS with one small resource per user-facing object</td>
+</tr>
+<tr>
+<td>Availability</td>
+<td>In-place config swaps, graceful drain, proxies keep serving if the controller is away</td>
+</tr>
+<tr>
+<td>Isolation</td>
+<td>One proxy Deployment per Gateway, config scoped by service account identity</td>
+</tr>
+<tr>
+<td>Operability</td>
+<td>Config dump that mirrors your resources, live request tracing, <code>agctl</code></td>
+</tr>
+<tr>
+<td>Portability</td>
+<td>One binary for laptop, VM and cluster, same policy model in each</td>
+</tr>
+<tr>
+<td>Compliance</td>
+<td>FIPS build, post-quantum key exchange, secrets redacted in dumps</td>
+</tr>
+</tbody>
+</table>
+<h2 id="scale-and-day-two">Scale and day two</h2>
+<p>Demos are the easy part. Here’s how it holds up after the launch party, when it’s your pager.</p>
+<h3 id="the-control-plane">The control plane</h3>
+<p>Run several controller replicas and every one of them serves xDS. Only the jobs that must happen once, writing status and creating Deployments, are tied to a leader election. So losing the leader delays a status update. It doesn’t stop config reaching proxies.</p>
+<p>If a proxy loses its controller entirely, it carries on serving with the config it already has and retries the connection with a backoff that starts at ten milliseconds and tops out at fifteen seconds. When it reconnects it tells the controller which resource versions it already holds, so it gets a delta and not the whole world again. There’s a metric, <code>agentgateway_xds_connection_terminations_total</code>, to alert on if that starts happening a lot.</p>
+<h3 id="the-data-plane">The data plane</h3>
+<p>The data plane scales out with no shared state, including for the hard case. The hard case is MCP servers written before the stateless <code>2026-07-28</code> revision of the spec, which is still most of them. Their sessions live on a particular upstream. Rather than requiring sticky sessions or a session database, the gateway packs the session’s routing state, which upstream targets it’s bound to and their own session IDs, into the session ID it hands the client, encrypted with AES-256-GCM. Any replica holding the same key can decrypt it and carry on, and the controller manages that key as a Secret per Gateway. It’s the same trick as a signed cookie, applied to a protocol that badly needed it. Clients on the stateless revision skip all of this. The docs call the older behaviour <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/mcp/session/">stateful MCP</a>.</p>
+<p>Autoscaling and pod disruption budgets are configured through <code>AgentgatewayParameters</code>, as covered in part 2.</p>
+<h3 id="config-scale">Config scale</h3>
+<p>My prototypes were never big enough to say much about scale, so for numbers I’d point you to John Howard’s <a href="https://github.com/howardjohn/gateway-api-bench">gateway-api-bench</a>. It’s a test suite that pushes Gateway API implementations well past what conformance tests check: thousands of routes, config changing under live traffic, invalid config, gateway rollouts. Part 3 of the report includes agentgateway alongside Envoy Gateway, Istio, Kgateway, Nginx and Traefik, and it reports the lowest resource usage of the group for agentgateway in the route scale tests with no errors during route changes or rollouts. The author works on several of the projects tested and says so at the top, and the whole thing is reproducible, so treat it the way you’d treat any benchmark: as a strong hint and an invitation to run it yourself. The results line up with what the architecture predicts, though. The small per-object xDS resources from part 1 and the runtime policy merging from part 2 are exactly what should make route scale cheap.</p>
+<h3 id="shutting-down-politely">Shutting down politely</h3>
+<p>Rolling updates are where long streamed completions get hurt, so the shutdown sequence matters more here than for a typical API. On termination the proxy tells connected clients to go elsewhere, with <code>GOAWAY</code> on HTTP/2 and <code>connection: close</code> on HTTP/1, then lets in-flight requests finish up to a deadline. By default that deadline is derived from the pod’s termination grace period, five seconds short of it, so the proxy finishes on its own terms before Kubernetes loses patience. There’s also an optional minimum, a window in which the proxy keeps accepting new connections while load balancers catch up with the fact that it’s leaving.</p>
+<p>The practical advice: if your completions can run for two minutes, give the proxy pods a grace period of a bit more than two minutes. At Kubernetes’ usual thirty seconds, a long answer gets cut off mid-sentence during a rollout.</p>
+<h3 id="tools-for-the-bad-days">Tools for the bad days</h3>
+<p><code>agctl</code> is the CLI, and its subcommands map to the questions you’ll be asking:</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Question it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agctl proxy config</code></td>
+<td>What is this proxy running with, and are its backends healthy?</td>
+</tr>
+<tr>
+<td><code>agctl proxy trace</code></td>
+<td>Why did this request do that?</td>
+</tr>
+<tr>
+<td><code>agctl proxy log</code></td>
+<td>Can I get debug logs without a restart?</td>
+</tr>
+<tr>
+<td><code>agctl proxy profile</code></td>
+<td>Where is the CPU or memory going?</td>
+</tr>
+<tr>
+<td><code>agctl controller log</code></td>
+<td>Same, for the controller</td>
+</tr>
+<tr>
+<td><code>agctl catalog import</code></td>
+<td>Build a price catalogue from provider price lists</td>
+</tr>
+<tr>
+<td><code>agctl bug-report</code></td>
+<td>Give me everything in one archive</td>
+</tr>
+</tbody>
+</table>
+<p>The bug report bundle is the one I’d rehearse before an incident. It collects the Gateway API and agentgateway resources, recent pod logs including the previous container’s, metrics from the proxies and the controller, and optionally config dumps, with Secrets redacted. The docs have a <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/operations/debug/">debugging guide</a> built around these.</p>
+<p>For the good days, the Helm chart can install a Grafana dashboard with rows for LLM cost and latency, MCP calls, xDS activity and runtime health, along with a PodMonitor for the proxies and a ServiceMonitor for the controller. It’s one value, <code>monitoring.enabled</code>, and it’s off by default. CRDs are delivered as a regular Helm chart of their own, so they <a href="https://agentgateway.dev/docs/kubernetes/latest/documentation/operations/upgrade/">upgrade</a> with <code>helm upgrade</code> like everything else, which anyone who’s been bitten by Helm’s refusal to update CRDs will appreciate.</p>
+<h2 id="wrapping-up">Wrapping up</h2>
+<p>Prototyping with agentgateway changed how I think about the category. I’d assumed an AI gateway was an API gateway with a few LLM plugins bolted on. Building things with it made a decent case for the opposite: once you accept that the body is where the decisions are, a lot of the architecture follows. You need a policy language that can reach into the body, a way to avoid paying for that when nobody asked, usage accounting that settles after the response, and guardrails that work on a stream. Getting those right on top of a proxy that was designed to ignore bodies would be a long road.</p>
+<p>The parts I’d steal for any system are the unglamorous ones: xDS resources that mirror what the user wrote, policies merged in the proxy so the control plane stays simple, and one internal model fed by both a file and a control plane.</p>
+<p>If you’d like to poke at all this without assembling it by hand, I maintain the <a href="https://github.com/day0ops/agentgateway-field-kit">agentgateway field kit</a>. It’s a project that lets anyone provision a local or cloud (AWS, GCP or Azure) install of agentgateway, and deploys a library of demo use cases covering routing, security, rate limiting, MCP, guardrails and streaming. It gets you from nothing to a working demo in one command, which leaves more time for the coffee.</p></div><footer class="post-footer" data-astro-cid-jo55ryrt><section class="post-share" aria-label="Share this post" data-share-post data-url="https://day0ops.com/blog/agentgateway-traffic-observability-day-two/" data-astro-cid-jpr2jkvu><div class="share-actions" data-astro-cid-jpr2jkvu><a href="https://twitter.com/intent/tweet?text=Inside+agentgateway%2C+Part+3%3A+Traffic+Management%2C+Observability+and+Day+Two&amp;url=https%3A%2F%2Fday0ops.com%2Fblog%2Fagentgateway-traffic-observability-day-two%2F" target="_blank" rel="noopener noreferrer" aria-label="Share this post on X" title="Share on X" data-astro-cid-jpr2jkvu><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jpr2jkvu><path d="M12.6.75h2.454l-5.36 6.142L16 15.25h-4.937l-3.867-5.07-4.425 5.07H.316l5.733-6.57L0 .75h5.063l3.495 4.633L12.601.75zm-.86 13.028h1.36L4.323 2.145H2.865z" data-astro-cid-jpr2jkvu></path></svg></a><a href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fday0ops.com%2Fblog%2Fagentgateway-traffic-observability-day-two%2F" target="_blank" rel="noopener noreferrer" aria-label="Share this post on LinkedIn" title="Share on LinkedIn" data-astro-cid-jpr2jkvu><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-astro-cid-jpr2jkvu><path d="M4 9v11M10 20V9m0 5a4 4 0 0 1 8 0v6" data-astro-cid-jpr2jkvu></path><circle cx="4" cy="4" r="1" fill="currentColor" stroke="none" data-astro-cid-jpr2jkvu></circle></svg></a><a href="mailto:?subject=Inside%20agentgateway%2C%20Part%203%3A%20Traffic%20Management%2C%20Observability%20and%20Day%20Two&amp;body=Where%20a%20request%20should%20go%2C%20what%20it%20cost%2C%20and%20what%20it%20takes%20to%20keep%20the%20gateway%20running%3A%20provider%20failover%2C%20intent%20routing%2C%20token%20level%20telemetry%2C%20scaling%20and%20day%20two%20operations.%0A%0Ahttps%3A%2F%2Fday0ops.com%2Fblog%2Fagentgateway-traffic-observability-day-two%2F" aria-label="Share this post by email" title="Share by email" data-astro-cid-jpr2jkvu><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-astro-cid-jpr2jkvu><rect x="3" y="5" width="18" height="14" rx="2" data-astro-cid-jpr2jkvu></rect><path d="m3 7 9 6 9-6" data-astro-cid-jpr2jkvu></path></svg></a><button type="button" data-copy-link aria-label="Copy link to this post" title="Copy link" hidden data-astro-cid-jpr2jkvu><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" data-astro-cid-jpr2jkvu><rect x="8" y="8" width="12" height="12" rx="2" data-astro-cid-jpr2jkvu></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" data-astro-cid-jpr2jkvu></path></svg></button></div><p class="share-status" role="status" aria-live="polite" data-astro-cid-jpr2jkvu></p><input class="share-url" type="text" value="https://day0ops.com/blog/agentgateway-traffic-observability-day-two/" readonly aria-label="Article link to copy" hidden data-astro-cid-jpr2jkvu></section><script type="module">document.querySelectorAll(`[data-share-post]`).forEach(e=>{let t=e.querySelector(`[data-copy-link]`),n=e.querySelector(`[role="status"]`),r=e.querySelector(`.share-url`),i=e.dataset.url;t&&n&&r&&i&&(t.hidden=!1,t.addEventListener(`click`,async()=>{try{await navigator.clipboard.writeText(i),n.textContent=`Link copied.`,r.hidden=!0}catch{n.textContent=`Select and copy the link below.`,r.hidden=!1,r.focus(),r.select()}}))});</script></footer><section class="related-posts" aria-label="Related posts" data-astro-cid-vrecybdq><h2 data-astro-cid-vrecybdq>Related posts</h2><div class="related-list" data-astro-cid-vrecybdq><a class="related-post" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-why-ai-needs-a-different-gateway/" data-astro-cid-vrecybdq><time datetime="2026-11-20T00:00:00.000Z" data-astro-cid-vrecybdq>20 Nov 2026</time><h3 data-astro-cid-vrecybdq>Inside agentgateway, Part 1: Why AI Traffic Needs a Different Kind of Gateway</h3><p data-astro-cid-vrecybdq>A traditional API gateway makes its decisions from the URL and headers, and AI traffic keeps everything that matters in the body. This first part covers why that breaks the old model and how agentgateway is built around it, on Kubernetes and standalone.</p><span class="read-post" data-astro-cid-vrecybdq>Read post <span aria-hidden="true" data-astro-cid-vrecybdq>↗</span></span></a><a class="related-post" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-llm-d-inference/" data-astro-cid-vrecybdq><time datetime="2026-11-29T00:00:00.000Z" data-astro-cid-vrecybdq>29 Nov 2026</time><h3 data-astro-cid-vrecybdq>Serving Your Own Models: llm-d Behind agentgateway</h3><p data-astro-cid-vrecybdq>Round robin is a poor way to spread requests over GPUs. How the Gateway API Inference Extension, llm-d and agentgateway split the job of routing to self-hosted models, the two ways to wire them together, and what each one costs you.</p><span class="read-post" data-astro-cid-vrecybdq>Read post <span aria-hidden="true" data-astro-cid-vrecybdq>↗</span></span></a><a class="related-post" href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/blog/agentgateway-deployment-security-governance/" data-astro-cid-vrecybdq><time datetime="2026-11-25T00:00:00.000Z" data-astro-cid-vrecybdq>25 Nov 2026</time><h3 data-astro-cid-vrecybdq>Inside agentgateway, Part 2: Deployment Patterns, Security and Governance</h3><p data-astro-cid-vrecybdq>Where an AI gateway sits decides what it can protect. Four deployment patterns for agentgateway, the MCP OAuth flow step by step, how credentials change hands on the way out, and how platform and app teams share one policy model without stepping on each other.</p><span class="read-post" data-astro-cid-vrecybdq>Read post <span aria-hidden="true" data-astro-cid-vrecybdq>↗</span></span></a></div></section><section class="comments-section" aria-label="Comments" data-astro-cid-nuen6n26><h2 class="comments-heading" data-astro-cid-nuen6n26>Comments</h2><div class="giscus-container" data-astro-cid-nuen6n26><script src="https://giscus.app/client.js" data-repo="day0ops/day0ops.github.io-blog-comments" data-repo-id="R_kgDORvyMWQ" data-category="Comments" data-category-id="DIC_kwDORvyMWc4C5MQ2" data-mapping="pathname" data-strict="1" data-reactions-enabled="1" data-emit-metadata="0" data-input-position="top" data-theme="dark" data-lang="en" data-loading="lazy" crossorigin="anonymous" async></script></div></section><script>
+  (function () {
+    var THEME_KEY = 'day0ops-theme';
+
+    function getTheme() {
+      var htmlTheme = document.documentElement.getAttribute('data-theme');
+      if (htmlTheme) return htmlTheme;
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved;
+      return 'dark';
+    }
+
+    function updateGiscusTheme(theme) {
+      var iframe = document.querySelector('iframe.giscus-frame');
+      if (iframe && iframe.contentWindow) {
+        iframe.contentWindow.postMessage(
+          { giscus: { setConfig: { theme: theme } } },
+          'https://giscus.app',
+        );
+      }
+    }
+
+    // Set initial theme on Giscus script element before it loads
+    var script = document.querySelector('script[src*="giscus.app"]');
+    if (script) {
+      script.setAttribute('data-theme', getTheme());
+    }
+
+    // Watch for theme changes on <html>
+    var observer = new MutationObserver(function (mutations) {
+      mutations.forEach(function (mutation) {
+        if (mutation.attributeName === 'data-theme') {
+          var newTheme = document.documentElement.getAttribute('data-theme');
+          if (newTheme) {
+            updateGiscusTheme(newTheme);
+          }
+        }
+      });
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+  })();
+</script></article></main><aside class="post-toc" aria-label="Table of contents" data-astro-cid-jo55ryrt><nav class="toc" aria-label="Table of contents" data-astro-cid-p33bl5ka><p class="toc-label" data-astro-cid-p33bl5ka>On this page</p><ul role="list" data-astro-cid-p33bl5ka><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#traffic-management" class="toc-link" data-astro-cid-p33bl5ka>Traffic management</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#picking-an-endpoint" class="toc-link" data-astro-cid-p33bl5ka>Picking an endpoint</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#failover-and-retries" class="toc-link" data-astro-cid-p33bl5ka>Failover and retries</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#one-api-in-front-of-many" class="toc-link" data-astro-cid-p33bl5ka>One API in front of many</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#rate-limits-and-budgets" class="toc-link" data-astro-cid-p33bl5ka>Rate limits and budgets</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#mcp-federation" class="toc-link" data-astro-cid-p33bl5ka>MCP federation</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#inference-routing" class="toc-link" data-astro-cid-p33bl5ka>Inference routing</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#could-it-act-as-an-intent-router" class="toc-link" data-astro-cid-p33bl5ka>Could it act as an intent router?</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#observability" class="toc-link" data-astro-cid-p33bl5ka>Observability</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#metrics" class="toc-link" data-astro-cid-p33bl5ka>Metrics</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#cost" class="toc-link" data-astro-cid-p33bl5ka>Cost</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#tracing" class="toc-link" data-astro-cid-p33bl5ka>Tracing</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#logs" class="toc-link" data-astro-cid-p33bl5ka>Logs</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#tracing-a-single-request" class="toc-link" data-astro-cid-p33bl5ka>Tracing a single request</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#functional-and-non-functional-features-at-a-glance" class="toc-link" data-astro-cid-p33bl5ka>Functional and non-functional features at a glance</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#scale-and-day-two" class="toc-link" data-astro-cid-p33bl5ka>Scale and day two</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-control-plane" class="toc-link" data-astro-cid-p33bl5ka>The control plane</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#the-data-plane" class="toc-link" data-astro-cid-p33bl5ka>The data plane</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#config-scale" class="toc-link" data-astro-cid-p33bl5ka>Config scale</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#shutting-down-politely" class="toc-link" data-astro-cid-p33bl5ka>Shutting down politely</a></li><li class="toc-item toc-item--depth-3" data-astro-cid-p33bl5ka><a href="#tools-for-the-bad-days" class="toc-link" data-astro-cid-p33bl5ka>Tools for the bad days</a></li><li class="toc-item toc-item--depth-2" data-astro-cid-p33bl5ka><a href="#wrapping-up" class="toc-link" data-astro-cid-p33bl5ka>Wrapping up</a></li></ul></nav><script>
+  (function () {
+    const links = document.querySelectorAll('.toc-link');
+    if (!links.length) return;
+
+    const headingIds = Array.from(links).map((l) => l.getAttribute('href').slice(1));
+    const headingEls = headingIds.map((id) => document.getElementById(id)).filter(Boolean);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const id = entry.target.getAttribute('id');
+          const link = document.querySelector(`.toc-link[href="#${id}"]`);
+          if (link) link.classList.toggle('active', entry.isIntersecting);
+        });
+      },
+      { rootMargin: '0px 0px -60% 0px', threshold: 0 },
+    );
+
+    headingEls.forEach((el) => observer.observe(el));
+  })();
+</script></aside></div></div><footer class="site-footer" data-astro-cid-jo6i4kqk><div class="social-links" data-astro-cid-jo6i4kqk><a href="https://github.com/day0ops" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" data-astro-cid-jo6i4kqk></path></svg>GitHub</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://twitter.com/day0ops" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M12.6.75h2.454l-5.36 6.142L16 15.25h-4.937l-3.867-5.07-4.425 5.07H.316l5.733-6.57L0 .75h5.063l3.495 4.633L12.601.75zm-.86 13.028h1.36L4.323 2.145H2.865z" data-astro-cid-jo6i4kqk></path></svg>Twitter / X</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://www.linkedin.com/in/kasuntalwatta/" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M0 1.146C0 .513.526 0 1.175 0h13.65C15.474 0 16 .513 16 1.146v13.708c0 .633-.526 1.146-1.175 1.146H1.175C.526 16 0 15.487 0 14.854zm4.943 12.248V6.169H2.542v7.225zm-1.2-8.212c.837 0 1.358-.554 1.358-1.248-.015-.709-.52-1.248-1.342-1.248S2.4 3.226 2.4 3.934c0 .694.521 1.248 1.327 1.248zm4.908 8.212V9.359c0-.216.016-.432.08-.586.173-.431.568-.878 1.232-.878.869 0 1.216.662 1.216 1.634v3.865h2.401V9.25c0-2.22-1.184-3.252-2.764-3.252-1.274 0-1.845.7-2.165 1.193v.025h-.016l.016-.025V6.169h-2.4c.03.678 0 7.225 0 7.225z" data-astro-cid-jo6i4kqk></path></svg>LinkedIn</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://bsky.app/profile/day0ops.com" class="social-link" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M8 1.5C5.9 1.5 4.1 2.6 3 4.3 2 5.8 1.5 7.4 1.5 8c0 .6.1 1.2.3 1.8C2.5 11.7 5 13.5 8 13.5s5.5-1.8 6.2-3.7c.2-.6.3-1.2.3-1.8 0-.6-.5-2.2-1.5-3.7C11.9 2.6 10.1 1.5 8 1.5zm0 2c1.4 0 2.7.7 3.5 1.8.7 1 1 2 1 2.7 0 .3 0 .6-.1.9C11.9 10 10.1 11 8 11s-3.9-1-4.4-2.6C3.5 8.1 3.5 7.8 3.5 7.5c0-.7.3-1.7 1-2.7C5.3 3.7 6.6 3 8 3z" data-astro-cid-jo6i4kqk></path></svg>Bluesky</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/rss.xml" class="social-link" data-astro-cid-jo6i4kqk><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-astro-cid-jo6i4kqk><path d="M2 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2zm1.5 2.5c5.523 0 10 4.477 10 10a1 1 0 1 1-2 0 8 8 0 0 0-8-8 1 1 0 0 1 0-2zm0 4a6 6 0 0 1 6 6 1 1 0 1 1-2 0 4 4 0 0 0-4-4 1 1 0 0 1 0-2zm.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" data-astro-cid-jo6i4kqk></path></svg>RSS</a></div><div class="footer-text" data-astro-cid-jo6i4kqk><span data-astro-cid-jo6i4kqk>Made with <span class="heart" aria-label="love" data-astro-cid-jo6i4kqk>♥</span></span><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="/pr-preview/78f53f91dbf63649866ee0dff7c5b332/" data-astro-cid-jo6i4kqk>day0ops.com</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" data-astro-cid-jo6i4kqk>CC BY 4.0</a><span class="sep" data-astro-cid-jo6i4kqk>•</span><span data-astro-cid-jo6i4kqk>2026</span></div></footer></div></div><div class="search-overlay" id="search-modal" role="dialog" aria-modal="true" aria-label="Search posts" hidden data-astro-cid-etsyzymg><div class="search-backdrop" id="search-backdrop" data-astro-cid-etsyzymg></div><div class="search-panel" data-astro-cid-etsyzymg><div class="search-input-wrap" data-astro-cid-etsyzymg><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" class="search-icon" aria-hidden="true" data-astro-cid-etsyzymg><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001q.044.06.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1 1 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z" data-astro-cid-etsyzymg></path></svg><input type="search" class="search-input" id="search-input" placeholder="Search posts…" autocomplete="off" spellcheck="false" data-astro-cid-etsyzymg><kbd class="search-esc-hint" data-astro-cid-etsyzymg>ESC</kbd></div><div class="search-results" id="search-results" role="list" data-astro-cid-etsyzymg><div class="search-hint" data-astro-cid-etsyzymg>Start typing to search…</div></div></div></div><script>(function(){const posts = [{"title":"Post-Quantum Encryption: What It Is and Why the Clock Is Already Running","href":"/blog/post-quantum-encryption/","date":"Dec 2026","tags":["post-quantum","cryptography","tls","security","service-mesh"]},{"title":"Serving Your Own Models: llm-d Behind agentgateway","href":"/blog/agentgateway-llm-d-inference/","date":"Nov 2026","tags":["ai","agentgateway","llm-d","kubernetes","inference"]},{"title":"Inside agentgateway, Part 3: Traffic Management, Observability and Day Two","href":"/blog/agentgateway-traffic-observability-day-two/","date":"Nov 2026","tags":["ai","agentgateway","observability","kubernetes","networking"]},{"title":"Inside agentgateway, Part 2: Deployment Patterns, Security and Governance","href":"/blog/agentgateway-deployment-security-governance/","date":"Nov 2026","tags":["ai","agentgateway","security","kubernetes","mcp"]},{"title":"Inside agentgateway, Part 1: Why AI Traffic Needs a Different Kind of Gateway","href":"/blog/agentgateway-why-ai-needs-a-different-gateway/","date":"Nov 2026","tags":["ai","agentgateway","kubernetes","gateway-api","networking"]},{"title":"Loop Engineering vs Harness Engineering: Which One Is Your Problem?","href":"/blog/loop-vs-harness-engineering/","date":"Jun 2026","tags":["ai","agents","agentic-systems","engineering"]},{"title":"Istio Ambient Mesh: The Service Mesh Reimagined","href":"/blog/istio-ambient-mesh/","date":"Mar 2026","tags":["istio","networking","kubernetes","service-mesh"]},{"title":"Kubernetes Gateway API: The Standard That Finally Makes Sense","href":"/blog/kubernetes-gateway-api/","date":"Mar 2026","tags":["kubernetes","networking","gateway-api","ingress"]},{"title":"Hello, world","href":"/blog/hello-world/","date":"Mar 2026","tags":["meta"]}];
+
+  var modal = document.getElementById('search-modal');
+  var backdrop = document.getElementById('search-backdrop');
+  var input = document.getElementById('search-input');
+  var results = document.getElementById('search-results');
+
+  function openModal() {
+    modal.hidden = false;
+    setTimeout(function () {
+      input.focus();
+    }, 30);
+  }
+  function closeModal() {
+    modal.hidden = true;
+    input.value = '';
+    results.innerHTML = '<div class="search-hint">Start typing to search\u2026</div>';
+  }
+  function renderResults(query) {
+    var q = query.trim().toLowerCase();
+    if (!q) {
+      results.innerHTML = '<div class="search-hint">Start typing to search\u2026</div>';
+      return;
+    }
+    var matches = posts.filter(function (p) {
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.tags.some(function (t) {
+          return t.toLowerCase().includes(q);
+        })
+      );
+    });
+    if (!matches.length) {
+      var hint = document.createElement('div');
+      hint.className = 'search-hint';
+      hint.textContent = 'No posts found for “' + query + '”';
+      results.replaceChildren(hint);
+      return;
+    }
+    results.innerHTML = matches
+      .map(function (p) {
+        return (
+          '<a href="' +
+          p.href +
+          '" class="search-result-item" role="listitem">' +
+          '<span class="sr-title">' +
+          p.title +
+          '</span>' +
+          '<span class="sr-meta">' +
+          p.date +
+          (p.tags.length ? ' &middot; ' + p.tags.slice(0, 3).join(', ') : '') +
+          '</span>' +
+          '</a>'
+        );
+      })
+      .join('');
+    results.querySelectorAll('a').forEach(function (a) {
+      a.addEventListener('click', closeModal);
+    });
+  }
+
+  document.addEventListener('day0ops:search-open', openModal);
+  if (backdrop) backdrop.addEventListener('click', closeModal);
+  if (input)
+    input.addEventListener('input', function () {
+      renderResults(input.value);
+    });
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      e.preventDefault();
+      openModal();
+    }
+    if (e.key === 'Escape' && !modal.hidden) closeModal();
+  });
+})();</script><!-- gtag.js base snippet — loaded async but does NOT fire until consent granted --><script>(function(){const ga4Id = "G-XXXXXXXXXX";
+const adsId = "AW-XXXXXXXXXX";
+
+  window.dataLayer = window.dataLayer || [];
+  function gtag() {
+    dataLayer.push(arguments);
+  }
+  gtag('js', new Date());
+
+  gtag('consent', 'default', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+  });
+
+  var CONSENT_KEY = 'day0ops-analytics-consent';
+
+  function loadGtag() {
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ga4Id;
+    document.head.appendChild(s);
+  }
+
+  function grantConsent() {
+    gtag('consent', 'update', { analytics_storage: 'granted', ad_storage: 'granted' });
+    gtag('config', ga4Id);
+    gtag('config', adsId);
+  }
+
+  var stored = localStorage.getItem(CONSENT_KEY);
+  if (stored === 'granted') {
+    loadGtag();
+    grantConsent();
+  }
+
+  window.__analyticsConsent = { grant: grantConsent, loadGtag: loadGtag };
+})();</script><!-- Cookie banner: visibility set client-side to avoid build-time localStorage access --><!-- Starts hidden; the is:inline script below shows it if no decision has been stored --><div class="cookie-banner" id="cookie-banner" role="dialog" aria-modal="true" aria-label="Cookie consent" style="display: none" data-astro-cid-hq3mgpmn><p class="cookie-text" data-astro-cid-hq3mgpmn>This site uses Google Analytics and Ads to understand traffic. No personal data is sold.</p><div class="cookie-actions" data-astro-cid-hq3mgpmn><button class="cookie-btn cookie-btn--accept" id="cookie-accept" data-astro-cid-hq3mgpmn>Accept</button><button class="cookie-btn cookie-btn--decline" id="cookie-decline" data-astro-cid-hq3mgpmn>Decline</button></div></div><script>
+  (function () {
+    var KEY = 'day0ops-analytics-consent';
+    var banner = document.getElementById('cookie-banner');
+    var accept = document.getElementById('cookie-accept');
+    var decline = document.getElementById('cookie-decline');
+
+    if (!banner) return;
+
+    // Show banner only if no decision has been made yet
+    var stored = localStorage.getItem(KEY);
+    if (!stored) banner.style.display = 'flex';
+
+    accept.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'granted');
+      banner.style.display = 'none';
+      if (window.__analyticsConsent) {
+        window.__analyticsConsent.loadGtag();
+        window.__analyticsConsent.grant();
+      }
+    });
+
+    decline.addEventListener('click', function () {
+      localStorage.setItem(KEY, 'denied');
+      banner.style.display = 'none';
+    });
+  })();
+</script></body></html><script>
+  (function () {
+    var nav = document.getElementById('sidenav');
+    var content = document.getElementById('content-area');
+    if (!nav || !content) return;
+
+    function sync() {
+      if (window.innerWidth <= 767) {
+        content.style.marginLeft = '';
+        return;
+      }
+      content.style.marginLeft = nav.classList.contains('collapsed') ? '52px' : '200px';
+    }
+    sync();
+    window.addEventListener('resize', sync);
+    var observer = new MutationObserver(sync);
+    observer.observe(nav, { attributes: true, attributeFilter: ['class'] });
+  })();
+</script>
