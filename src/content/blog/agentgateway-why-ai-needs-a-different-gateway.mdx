@@ -1,0 +1,283 @@
+---
+title: 'Inside agentgateway, Part 1: Why AI Traffic Needs a Different Kind of Gateway'
+date: 2026-11-20
+description: 'A traditional API gateway makes its decisions from the URL and headers, and AI traffic keeps everything that matters in the body. This first part covers why that breaks the old model and how agentgateway is built around it, on Kubernetes and standalone.'
+tags: [ai, agentgateway, kubernetes, gateway-api, networking]
+severity: primary
+---
+
+import GatewayDiagram from '../../components/GatewayDiagram.astro';
+
+A traditional API gateway is built for a client that somebody wrote. A developer decided which endpoints it calls, the requests are small, the responses come back in milliseconds, and one call costs about the same as the next. Routing, rate limiting, auth and timeouts in a classic gateway all lean on those assumptions, and they've held up well for fifteen years of REST.
+
+AI and agentic workloads don't keep any of them.
+
+- **The caller is a model.** An agent decides at runtime which tool to call and with what arguments. Nobody reviewed that call in a pull request, because it didn't exist until the model thought of it.
+- **The URL tells you almost nothing.** Every chat completion is a `POST` to the same path. Every MCP call, from listing tools to deleting a record, goes to one endpoint. A gateway that routes and authorizes on the path has nothing to work with.
+- **Requests aren't remotely equal.** One request asks a small model to fix a typo and costs a fraction of a cent. The next sends a whole codebase to a frontier model and costs dollars. A requests-per-minute limit counts them both as "one".
+- **The bill arrives after the meal.** You only know what a request cost when the model has finished answering, and the number is in the last chunk of the response.
+- **Responses are long streams.** A completion that takes ninety seconds is healthy. A gateway with a thirty second timeout and a habit of buffering responses will cut it off or ruin the streaming.
+- **State hides in odd places.** Plenty of MCP servers still keep a session on one particular instance, so round-robin load balancing sends the second message to a server that's never heard of the first.
+- **The content is the risk.** With a REST API you worry about who is calling. With an LLM you also worry about what's being said, in both directions: customer data going out in a prompt, and injected instructions coming back in a tool result.
+
+You can get part of the way with a traditional gateway and enough plugins. But you end up parsing JSON bodies in a scripting layer bolted onto a proxy that was designed to never look at them, and it shows.
+
+I've spent a significant amount of time prototyping with [agentgateway](https://agentgateway.dev), the open source gateway for LLM, MCP and agent-to-agent traffic that lives under the Linux Foundation. This two-part series is what I learned about how it works inside and why it's shaped the way it is.
+
+Part 1 is about the foundations: why AI traffic needs a different approach and how the gateway is built to handle it. [Part 2](/blog/agentgateway-deployment-security-governance/) and [part 3](/blog/agentgateway-traffic-observability-day-two/) are about what you can do with it once it's running. Everything in the series is based on the latest release of agentgateway at the time of writing.
+
+## Why the body matters
+
+Classic proxies are built around a polite fiction: the body is none of their business. They route on the path, authenticate on a header, count requests, and stream the payload through without looking. That's a good design. Reading bodies costs memory and latency, and for most HTTP APIs everything you need to make a decision is in the first few hundred bytes.
+
+AI traffic breaks that assumption in almost every place a gateway makes a decision.
+
+| Job                          | Where a classic gateway looks | Where the answer is for AI traffic                          |
+| ---------------------------- | ----------------------------- | ----------------------------------------------------------- |
+| Pick the backend             | Host and path                 | The `model` field in the JSON body                          |
+| Decide who can do what       | Path and method               | The model name, or the MCP tool name inside a JSON-RPC body |
+| Limit usage                  | Count of requests             | Token counts, reported in the last chunk of the response    |
+| Check the content            | Not its job                   | The prompt going in and the completion coming out           |
+| Talk to a different upstream | Same bytes, new address       | The body rewritten into another provider's format           |
+| Know what happened           | Status code and duration      | Model served, tokens by type, tool calls, cost              |
+| Retry or fail over           | Resend if it's a `GET`        | A buffered copy of the body, possibly translated again      |
+
+MCP makes the point even more sharply. Every MCP call is a `POST` to the same URL. Listing tools, reading a file and deleting a production database are distinguished only by a `method` and a tool name inside the JSON-RPC payload. A gateway that can't read the body can let all of MCP through or none of it. The protocol's own authors noticed, which is worth a short detour further down.
+
+Here's how that plays out across the jobs people hand to a gateway. It's a longer list than I expected when I started.
+
+**Routing.** In a classic gateway, the path picks the backend. Here the path is the same for every chat completion, and the `model` field picks it. The gateway parses the body, resolves the name through any aliases, and only then knows whether this request is going to OpenAI, Bedrock or a model server down the hall. Smarter routing reads further in: a rule can look at `max_tokens`, the attached tools or request metadata to choose a cheaper or more capable model. For self-hosted models it goes one step more and lets an endpoint picker choose the exact pod, based on which model and adapter the request asked for.
+
+**Rate limiting.** Requests per minute tells you very little when one request can be ten thousand times more expensive than another. The unit that matters is tokens, and you only learn the real number when the model has finished answering. agentgateway handles this with a charge that's settled in two steps. If it has tokenised the request, it takes the input tokens from the bucket up front. When the response ends, it works out the difference between what it charged and what the provider reported, adds the output tokens, and takes that from the bucket too. For streamed responses it quietly sets `stream_options.include_usage` on the request so the provider puts the usage numbers in the final chunk, whether or not the client asked for them. The limit key is a CEL expression, so "20,000 tokens an hour per user per model" is one line:
+
+```yaml
+localRateLimit:
+  - type: tokens
+    maxTokens: 20000
+    tokensPerFill: 20000
+    fillInterval: 1h
+    key: jwt.sub + "/" + llm.requestModel
+```
+
+That key can only be evaluated after the body has been parsed, because that's where the model name is.
+
+**Guardrails.** These are body inspection by definition. A guardrail reads the prompt before it leaves your network and the completion before it reaches the user. The request side is simple enough, since the whole body is there to look at. The response side is harder because good LLM UX depends on streaming, and you can't inspect text you haven't received yet. The gateway's answer is to hold the stream back in small windows: it accumulates about a kilobyte of generated text, runs the guards over that window plus a 256 byte overlap from the previous one, and only then releases the held chunks to the client. If a guard objects, the held chunks are dropped and the client gets an error event. It adds a little latency to the first byte, and there's a trade-off worth knowing about: text released by an earlier window can't be recalled.
+
+**Authentication.** I'll be straight about this one: authentication is still a header job. A JWT or an API key arrives the way it always has. What changes is what the identity is worth once you have it. An API key in agentgateway can carry an `allowedModels` list and a budget, and neither means anything until the gateway has read the body to find out which model this request is for. The identity comes from the header and the thing it's being checked against comes from the body.
+
+**Authorization.** This is the job that leans on the body hardest. An MCP authorization rule looks like this:
+
+```yaml
+mcpAuthorization:
+  rules:
+    - 'mcp.tool.name == "echo"'
+    - 'jwt.sub == "test-user" && mcp.tool.name == "get-sum"'
+```
+
+`jwt.sub` came from a header and `mcp.tool.name` came from the JSON-RPC payload. The gateway also applies the same rules to the response of `tools/list`, so a user who isn't allowed to call a tool never sees it in the list. I like that detail a lot. An agent can't be talked into calling a tool it doesn't know exists.
+
+**Translation.** A classic gateway forwards the bytes it was given. An AI gateway often can't, because the client speaks OpenAI's format and the provider that's healthy right now speaks Anthropic's or Bedrock's. So the request body is rewritten into the upstream's dialect, the response stream is rewritten back chunk by chunk, and even error bodies are translated so the client's SDK gets an error shaped the way it expects. None of that is possible for a proxy that treats the payload as opaque.
+
+**Shaping the request.** Once you're allowed to edit the body, a set of platform controls opens up that used to need a change in every application. The gateway can prepend a system prompt that every team gets whether they remembered it or not. It can set defaults for fields the client left out and override ones it shouldn't have set, like capping `max_tokens`. It can insert prompt caching markers on the system prompt, messages and tool definitions once a prompt is big enough to be worth caching, which is an easy saving with providers that support it. And it can hand a long conversation to an external service to compress before it goes out.
+
+**MCP federation.** When one gateway endpoint fronts several MCP servers, the gateway is building responses out of bodies. A `tools/list` goes to every server, and the replies are merged into one list with each tool name prefixed by its server. When a `tools/call` comes back the other way, the tool name in the body is the only thing that says which server should get it. Agent-to-agent traffic has a smaller version of the same job: the agent card an upstream returns advertises its own URL, and the gateway rewrites it in the response so other agents come back through the gateway.
+
+**Knowing what happened.** A status code and a duration tell you almost nothing about an LLM call. The useful facts are which model actually served it, how many input, output, cached and reasoning tokens it used, how long the first token took, why generation stopped, and which tools the model asked to call. All of those come out of the response body, and the dollar cost is computed from them. Part 2 spends a whole section on this.
+
+**Retries and failover.** A retry is easy when there's no body. When the request is a large prompt, the gateway has to keep a copy to replay, and it stops offering retries once the body is too big to hold. Failing over to a different provider is harder still, because the replayed request may need translating into a different format from the first attempt.
+
+All of this reading has to be paid for, and the neat part is how the gateway avoids paying when it doesn't need to. Every policy expression is written in [CEL](https://cel.dev/). When configuration loads, the gateway walks each expression and records which variables it touches. At request time it only keeps a copy of the body if some expression somewhere references it. A config with no body-reading expressions never buffers a body.
+
+## A short detour into the MCP spec
+
+Since MCP comes up in almost every section from here on, it's worth two minutes on what the spec says, because it changed a lot in 2026.
+
+The [Model Context Protocol](https://modelcontextprotocol.io/specification/latest) is an open protocol for connecting LLM applications to tools and data. It borrows its shape from the Language Server Protocol: JSON-RPC 2.0 messages between a client that lives inside the AI application and a server that offers **tools** the model can call, **resources** it can read, and **prompts** a user can pick. There are two standard transports. One is stdio, where the client starts the server as a local process. The other is Streamable HTTP, where everything is a `POST` to a single endpoint and the server replies with JSON or a short event stream.
+
+Until this year MCP was built around sessions. A client opened with an `initialize` handshake, the server could hand back an `Mcp-Session-Id`, and every later request had to carry it to the same server. That's awkward behind a load balancer, and it's the reason gateways needed session tricks to scale MCP at all.
+
+The `2026-07-28` revision threw that out. A few of its changes matter a great deal to anything sitting in the middle:
+
+- **MCP is now stateless.** The handshake and the session header are gone. Every request carries its own protocol version and client capabilities, and a new `server/discover` call tells a client what a server supports.
+- **The body is mirrored into headers.** Every request must carry an `Mcp-Method` header, and tool calls an `Mcp-Name` header with the tool's name. The spec says this is so that "intermediaries (load balancers, gateways, observability tooling) can route and inspect requests without parsing the body".
+- **List results are cacheable.** Responses to `tools/list` and friends carry a TTL and a scope that says whether a shared intermediary may cache them.
+- **Auth keeps moving.** Authorization is OAuth based, and this revision deprecates dynamic client registration in favour of client ID metadata documents.
+
+I find the second one quietly satisfying. The people who wrote the protocol ran into the same wall this post is about and put the two most useful fields where a proxy can see them.
+
+It doesn't let a gateway off the hook, though. A header is a claim made by the client, so the spec requires anyone who reads the body to reject a request whose headers don't match it. The arguments to a tool call are still only in the body, and so is the response. And the internet is full of servers written against older revisions that won't be rewritten this year. agentgateway handles both eras. It validates and emits the new headers, still parses the body for policy, and translates between old and new, so a modern stateless client can use a legacy server while the gateway does the handshake on its behalf.
+
+## What central governance looks like in practice
+
+"Governance" is one of those words that makes engineers reach for their phones, so here's the concrete version. Without a gateway, every team that calls a model has its own provider key in its own secret store, its own retry logic, its own idea of what to log, and its own bill that finance discovers at the end of the month. Nobody can answer "who is sending customer data to which model" without a week of archaeology.
+
+A gateway fixes that by being the one place all of that traffic passes through. In agentgateway it comes down to three things.
+
+**Credentials stop at the gateway.** Clients authenticate to the gateway with a JWT or a gateway-issued key. The gateway attaches the real provider credential on the way out. That can be a static key, AWS SigV4 signing, a GCP or Azure identity, or an OAuth token exchange for acting on a user's behalf. The application never holds an OpenAI or Anthropic key, so there's nothing to leak into a notebook or a CI log, and rotating a provider key is one change in one place.
+
+**Policy has an owner.** On Kubernetes, almost everything is expressed in one resource, `AgentgatewayPolicy`, with three sections that map nicely to who should be writing them:
+
+- `frontend` covers how the gateway accepts connections: TLS, access logging, tracing. It can only target a Gateway, so it belongs to the platform team.
+- `traffic` covers what happens to a request: authentication, authorization, rate limits, transformations, timeouts. It can target a Gateway, a ListenerSet or a route.
+- `backend` covers how the gateway talks to an upstream: credentials, TLS, guardrails, MCP authorization.
+
+A policy that turns away any request without an authenticated identity, for everything behind a gateway, looks like this:
+
+```yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: require-identity
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+  traffic:
+    authorization:
+      action: Require
+      policy:
+        matchExpressions:
+          - 'has(jwt.sub)'
+```
+
+Authorization rules from every level are evaluated together, and every `Require` rule has to pass. So whatever an app team adds on their own route, this gateway-level requirement still applies to it. For settings where the more specific policy would normally win, such as a timeout or a header change, a platform team can set `strategy.inheritance: Override` on the gateway-level policy and the routes underneath can no longer replace it.
+
+**There's one record of what happened.** Every request produces a log line and metrics with the same fields: who called, which model they asked for, which model actually served it, how many tokens, what it cost, which guardrails fired. Part 3 goes into the detail, but from a governance point of view the important part is that it's the same record for every team, produced by something the teams don't control.
+
+## How it's put together
+
+agentgateway is two programs. The data plane is a proxy written in Rust on top of tokio and hyper. The control plane is a Kubernetes controller written in Go. You can run the proxy without the controller, which is the standalone mode I'll get to later.
+
+### Two runtimes in one process
+
+The proxy starts two separate tokio runtimes. One is single threaded and runs everything that isn't request traffic: the xDS client, the admin server, the metrics endpoint, the telemetry exporters. The other is a multi-threaded runtime on its own OS threads that does nothing but serve requests, with one worker per CPU the container is allowed to use.
+
+The reason is isolation. A large config push or a slow metrics scrape shouldn't be able to take a worker thread away from live traffic, and with this split it can't. If you've run Istio you'll feel at home with the housekeeping: admin on port 15000, metrics on 15020, readiness on 15021, and yes, there's a `/quitquitquit` endpoint.
+
+### One model, three ways to fill it
+
+Internally the proxy thinks in a handful of resources. A **Bind** is a port. A **Listener** is a hostname and protocol on that port. A **Route** matches requests and points at **Backends**, which can be a plain service, an LLM provider, a set of MCP servers, or another agent. **Policies** attach to any of those.
+
+There are three ways to populate that model, and they all end up as the same in-memory representation:
+
+1. **Static config**, set once at startup from environment variables or a file. This is process-level stuff like ports and logging.
+2. **A local file**, which is watched and reloaded when it changes.
+3. **xDS**, where a control plane streams resources over gRPC.
+
+Because all three produce the same internal representation, a feature added to the proxy is available in both standalone and Kubernetes modes without a second implementation.
+
+### xDS, but without the Envoy types
+
+This is my favourite design decision in the project. agentgateway uses the xDS transport protocol, the same one Envoy uses, but it doesn't use Envoy's resource types. It defines its own: Bind, Listener, Route, Backend, Policy, Workload, Service and a few more.
+
+The project's architecture notes explain why with an example anyone who has run Envoy at scale will recognise. In Envoy, a listener points at a list of routes. Change the weight on one route and the whole list has to be sent again, even with delta xDS, and that list can be megabytes. Multiply by the number of proxies and a one-line change becomes a noticeable amount of work.
+
+agentgateway turns the pointers around. A route knows which listener it belongs to, so the listener doesn't need a list of routes. One `HTTPRoute` rule becomes exactly one Route resource. One Pod becomes one Workload. Change one rule and one small protobuf message goes out.
+
+Policies get the same treatment. A naive control plane would work out the effective policy for every route and send the flattened result, which means a gateway-level change fans out to every route. agentgateway sends each policy as written, with a reference to what it targets, and the proxy works out precedence at request time. The control plane stays simple because most of its translations are mechanical, and you can read the proxy's config dump and recognise the resources you wrote. Anyone who has stared at a 40,000 line Envoy config dump looking for their one VirtualService will appreciate that.
+
+### Changing config without dropping traffic
+
+Updates land in an in-memory store guarded by a read-write lock. A batch of xDS changes takes the write lock once, applies everything, and releases it. Requests read what they need per lookup, so there's no restart and no reload of the worker threads. A listening socket is only reopened if its address changes, and existing TLS connections are only drained if the listener serving them really changed. Editing a policy doesn't touch connections at all.
+
+### CEL everywhere
+
+I mentioned CEL earlier for authorization and rate limit keys. It's also how you choose log fields, rewrite headers and bodies, decide trace sampling, pick a model, and define what counts as an unhealthy upstream. The project carries its own fork of the Rust CEL library plus an extensions crate that adds functions and an optimiser, which precompiles regexes and rewrites common patterns at config time. Having one expression language for every extension point means that once you know the variables (`request`, `jwt`, `llm`, `mcp`, `source` and friends), you can use them anywhere.
+
+## The Kubernetes variant
+
+On Kubernetes, agentgateway is a [Gateway API](/blog/kubernetes-gateway-api/) implementation. If the personas and resources of Gateway API are new to you, that post covers them. The short version for our purposes: a platform team creates a `Gateway`, app teams attach `HTTPRoute`s to it, and an implementation turns those into a running proxy.
+
+<GatewayDiagram
+  scene="k8s"
+  caption="agentgateway on Kubernetes. The controller watches the API server, pushes each proxy only the config for its own Gateway, and creates the proxy Deployments. Request traffic never passes through the controller."
+/>
+
+Here's what's in the picture.
+
+**The controller** is a single Deployment, installed by Helm into `agentgateway-system` alongside a separate chart for the CRDs. It registers a GatewayClass called `agentgateway` with the controller name `agentgateway.dev/agentgateway`. It tracks current Gateway API releases and handles `Gateway`, `HTTPRoute`, `GRPCRoute`, `TCPRoute`, `TLSRoute`, `ListenerSet`, `ReferenceGrant`, `BackendTLSPolicy`, and `InferencePool` from the inference extension.
+
+On top of the standard resources it adds four of its own:
+
+- `AgentgatewayPolicy`, which we met above.
+- `AgentgatewayBackend`, for upstreams that aren't plain Services: an LLM provider, a group of MCP servers, an A2A agent, an AWS service.
+- `AgentgatewayModel`, for exposing a named model or a virtual model on a gateway.
+- `AgentgatewayParameters`, for customising the proxy Deployment itself: image, resources, environment, autoscaling.
+
+**Translation** is built on krt, the declarative controller framework that came out of Istio. You describe collections that are derived from other collections, and krt works out what to recompute when an input changes. Gateways and routes go in one end, and Binds, Listeners, Routes, Policies and Backends come out the other. Because the proxy's resource types mirror the user-facing ones so closely, most of that is a field-by-field mapping.
+
+**The xDS server** speaks delta xDS only. Each proxy connects and announces itself as `namespace~gateway-name`, and the server sends it only the resources for that Gateway. The connection is authenticated with a projected service account token that the controller checks with a Kubernetes TokenReview, and the service account name has to match the Gateway name. A proxy for one Gateway can't ask for another Gateway's config.
+
+**The deployer** is what makes creating a `Gateway` feel like magic. When a Gateway appears, the controller renders an embedded Helm chart and applies a Deployment, Service, ServiceAccount and ConfigMap for it with server-side apply. Each Gateway gets its own proxy pods, which gives you real isolation between gateways: separate processes, separate scaling, separate blast radius.
+
+**Status** flows back the other way. If a proxy rejects a piece of config, the rejection is counted in a metric and published as a Kubernetes Event on the Gateway, so `kubectl describe gateway` tells you about it. It's a much nicer way to find out about a bad config than hearing it from a customer.
+
+## The life of a request
+
+With the pieces in place, here's what happens to a chat completion from the moment it arrives.
+
+<GatewayDiagram
+  scene="request"
+  caption="The path of an LLM request through the proxy. The first row is what any gateway does. The highlighted stages are the ones that only exist because the body matters."
+/>
+
+The first row could be any modern proxy. The connection is accepted, TLS is terminated with the listener chosen by SNI, and the request is matched to a route using Gateway API precedence rules. Route policies then run in a fixed order: CORS first so that preflight requests don't need credentials, then authentication (OIDC, JWT, basic auth, API key), then budgets, external authorization, CEL authorization, rate limits, and transformations.
+
+The second row is where it becomes an AI gateway. The body is parsed and the model name is resolved, including any alias or virtual model. Backend policies run, which is where the provider credential is attached. Then the LLM policies: request guardrails, prompt enrichment, and the upfront token check. If the client spoke OpenAI's format and the provider is Anthropic or Bedrock, the request is translated on the way out.
+
+The third row is the response. The stream is translated back to the format the client expects, response guardrails run over it in windows, and time to first token is recorded. When the stream ends, the usage numbers are read, the rate limits and budgets are settled with the real figures, the cost is computed, and the log line, metrics and trace span are emitted.
+
+## Standalone, for everything that isn't Kubernetes
+
+It would have been easy to make this a Kubernetes-only project. I'm glad they didn't, because a lot of AI traffic starts nowhere near a cluster. It starts on a developer's laptop, in an IDE, on a VM running a batch job, or on an edge box in a factory.
+
+Standalone mode is one binary and one YAML file:
+
+```yaml
+gateways:
+  default:
+    port: 3000
+llm:
+  policies:
+    apiKey:
+      mode: strict
+      keys:
+        - key: agw_sk_example
+          metadata:
+            owner: platform
+  models:
+    - name: gpt-4o-mini
+      provider: openAI
+      params:
+        apiKey: $OPENAI_API_KEY
+mcp:
+  targets:
+    - name: everything
+      stdio:
+        cmd: npx
+        args: ['@modelcontextprotocol/server-everything']
+```
+
+Run `agentgateway -f config.yaml` and you have an LLM gateway and an MCP gateway on port 3000. A few things make this more than a toy.
+
+**It's the same proxy.** The file is translated into the same internal model that xDS feeds, so the guardrails, rate limits and telemetry you test locally are the ones that run in the cluster.
+
+**The file is watched.** Save it and the change is live. If the new file doesn't parse, the gateway keeps the old config and tells you, which is the behaviour you want from anything you edit by hand.
+
+**stdio MCP servers work.** A huge share of MCP servers are still local processes that talk over stdin and stdout. The gateway can spawn them as child processes and expose them over HTTP with authentication and authorization in front. That's the simplest way I know to take an MCP server someone wrote for their own laptop and make it safe to share with a team.
+
+**There's a UI.** A React app is embedded in the binary and served on the admin port. It has pages for models, keys, MCP servers, policies, logs and costs, plus a playground, and it can write changes back to the config.
+
+**It can grow up.** Point it at SQLite or Postgres and the UI's changes are stored as an overlay on top of the file, along with budgets and request logs. With Postgres, several replicas share that state and notify each other of changes. There's also an `import` command that converts a LiteLLM config, which is a thoughtful touch for anyone migrating.
+
+The reason this matters beyond convenience is consistency. If governance only exists inside the cluster, people route around it the moment they're outside. A standalone binary with the same policy language means the laptop, the VM and the cluster can all follow the same rules.
+
+## What's next
+
+That's the skeleton: a proxy that's willing to read the body, a policy model with clear owners, a control plane that sends small things, and the same engine whether it runs in a cluster or on a laptop.
+
+[Part 2](/blog/agentgateway-deployment-security-governance/) puts some weight on it: where to deploy the gateway, how the security flows work end to end, and how several teams share one. [Part 3](/blog/agentgateway-traffic-observability-day-two/) follows with traffic management, observability and day two operations.
+
+If you'd rather get your hands dirty first, I maintain the [agentgateway field kit](https://github.com/day0ops/agentgateway-field-kit), a project that lets anyone provision a local or cloud install of agentgateway and deploys a library of demo use cases in one command.
