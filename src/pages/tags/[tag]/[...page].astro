@@ -1,0 +1,66 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { getCollection } from 'astro:content';
+import BlogPost from '../../../layouts/BlogPost.astro';
+import { pageParam, pageTitle, paginate, type Page } from '../../../lib/pagination';
+import { countTags } from '../../../lib/posts';
+import PostIndex from '../../../components/PostIndex.astro';
+import { POSTS_PER_PAGE } from '../../../config/site';
+
+/** Returns one static route per page of each tag used by a published post, with that tag's posts newest first. */
+export async function getStaticPaths() {
+  const posts = await getCollection('blog', (p) => !p.data.draft);
+  const tagSet = new Set(posts.flatMap((p) => p.data.tags));
+  return Array.from(tagSet).flatMap((tagName) => {
+    const tagged = posts
+      .filter((p) => p.data.tags.includes(tagName))
+      .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+    return paginate(tagged, POSTS_PER_PAGE).map((page) => ({
+      params: { tag: tagName, page: pageParam(page.current) },
+      props: { tag: tagName, page },
+    }));
+  });
+}
+
+interface Props {
+  tag: string;
+  page: Page<CollectionEntry<'blog'>>;
+}
+
+const { tag, page } = Astro.props;
+
+// Tag counts across all posts for the side nav and the Topics column
+const allPosts = await getCollection('blog', (p) => !p.data.draft);
+const allTags = countTags(allPosts);
+---
+
+<BlogPost
+  title={pageTitle(`#${tag}`, page.current)}
+  description={`Posts tagged #${tag} on day0ops`}
+  tags={allTags}
+>
+  <PostIndex {page} basePath={`/tags/${tag}/`} tags={allTags}>
+    <div class="tag-intro">
+      <h1 class="tag-heading">#{tag}</h1>
+      <p class="tag-count-label">
+        {page.total} post{page.total !== 1 ? 's' : ''}
+      </p>
+    </div>
+  </PostIndex>
+</BlogPost>
+
+<style>
+  .tag-intro {
+    margin-bottom: 40px;
+  }
+  .tag-heading {
+    font-size: 1.75rem;
+    letter-spacing: -0.025em;
+    color: var(--color-text-hi);
+    margin-bottom: 0.25rem;
+  }
+  .tag-count-label {
+    font-size: 0.875rem;
+    color: var(--color-meta);
+  }
+</style>

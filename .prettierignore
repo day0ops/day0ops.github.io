@@ -5,6 +5,7 @@ dist/
 .claude/
 .agents/
 .codex/
+.playwright-mcp/
 archive/
 docs/superpowers/
 public/

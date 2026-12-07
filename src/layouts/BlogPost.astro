@@ -4,6 +4,7 @@ import SideNav from '../components/SideNav.astro';
 import TopBar from '../components/TopBar.astro';
 import Footer from '../components/Footer.astro';
 import SearchModal from '../components/SearchModal.astro';
+import { firstPagePath } from '../lib/pagination.ts';
 import { getSearchPosts } from '../lib/search-posts.ts';
 
 interface Props {
@@ -15,7 +16,8 @@ interface Props {
 }
 
 const { title, description, ogType = 'website', tags = [], structuredData } = Astro.props;
-const currentPath = Astro.url.pathname;
+// Later pages of a list keep the list's nav entry active
+const currentPath = firstPagePath(Astro.url.pathname);
 
 const searchPosts = await getSearchPosts();
 ---

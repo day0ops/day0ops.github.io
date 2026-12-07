@@ -1,0 +1,66 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { getCollection } from 'astro:content';
+import BlogPost from '../layouts/BlogPost.astro';
+import { paginate, pageParam, type Page } from '../lib/pagination';
+import { countTags } from '../lib/posts';
+import PostIndex from '../components/PostIndex.astro';
+import { POSTS_PER_PAGE, SITE } from '../config/site';
+
+/** Returns one static route per page of published posts, newest first. */
+export async function getStaticPaths() {
+  const posts = (await getCollection('blog', (p) => !p.data.draft)).sort(
+    (a, b) => b.data.date.valueOf() - a.data.date.valueOf(),
+  );
+  return paginate(posts, POSTS_PER_PAGE).map((page) => ({
+    params: { page: pageParam(page.current) },
+    props: { page },
+  }));
+}
+
+interface Props {
+  page: Page<CollectionEntry<'blog'>>;
+}
+
+const { page } = Astro.props;
+
+// Tag counts across all posts for the side nav and the Topics column
+const allPosts = await getCollection('blog', (p) => !p.data.draft);
+const tags = countTags(allPosts);
+
+const websiteSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: SITE.name,
+  url: SITE.url,
+  description: SITE.description,
+};
+---
+
+<BlogPost
+  title={page.current === 1 ? 'day0ops' : `Page ${page.current}`}
+  description="Cloud networking, AI, Linux, and the things that go wrong."
+  {tags}
+  structuredData={websiteSchema}
+>
+  <PostIndex {page} basePath="/" {tags}>
+    <h1 class="intro">
+      <strong>{SITE.name}.</strong> {SITE.description}
+    </h1>
+  </PostIndex>
+</BlogPost>
+
+<style>
+  .intro {
+    font-size: 1.125rem;
+    font-weight: 400;
+    line-height: 1.6;
+    letter-spacing: 0;
+    color: var(--color-text-body);
+    margin-bottom: 48px;
+  }
+  .intro strong {
+    font-weight: 600;
+    color: var(--color-text-hi);
+  }
+</style>

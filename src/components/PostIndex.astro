@@ -1,27 +1,32 @@
 ---
 import type { CollectionEntry } from 'astro:content';
+import type { Page } from '../lib/pagination';
 import { byPopularity, type TagCount } from '../lib/posts';
+import Pagination from './Pagination.astro';
 import PostList from './PostList.astro';
 import Topics from './Topics.astro';
 
 /**
- * Main column with the post list and a Topics column beside it.
- * @prop posts Posts in display order.
+ * Main column with one page of the post list and a Topics column beside it.
+ * @prop page The page of posts to show.
+ * @prop basePath Path of the list's first page, with a trailing slash.
  * @prop tags Tag counts; ordered by popularity here.
  * @slot Content rendered above the list.
  */
 interface Props {
-  posts: CollectionEntry<'blog'>[];
+  page: Page<CollectionEntry<'blog'>>;
+  basePath: string;
   tags: TagCount[];
 }
 
-const { posts, tags } = Astro.props;
+const { page, basePath, tags } = Astro.props;
 ---
 
 <div class="post-index">
   <main class="post-index-main">
     <slot />
-    {posts.length > 0 ? <PostList posts={posts} /> : <p class="empty-state">No posts yet.</p>}
+    {page.total > 0 ? <PostList posts={page.items} /> : <p class="empty-state">No posts yet.</p>}
+    <Pagination current={page.current} last={page.last} {basePath} />
   </main>
   <Topics tags={byPopularity(tags)} />
 </div>

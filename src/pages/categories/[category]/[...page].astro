@@ -1,37 +1,48 @@
 ---
+import type { CollectionEntry } from 'astro:content';
 import { getCollection } from 'astro:content';
-import BlogPost from '../../layouts/BlogPost.astro';
-import { countTags } from '../../lib/posts';
-import PostIndex from '../../components/PostIndex.astro';
-import { categories, type CategoryKey } from '../../config/categories';
+import BlogPost from '../../../layouts/BlogPost.astro';
+import { pageParam, pageTitle, paginate, type Page } from '../../../lib/pagination';
+import { countTags } from '../../../lib/posts';
+import PostIndex from '../../../components/PostIndex.astro';
+import { categories, type CategoryKey } from '../../../config/categories';
+import { POSTS_PER_PAGE } from '../../../config/site';
 
-/** Returns one static route per configured category. */
+/** Returns one static route per page of each configured category, with its posts newest first. */
 export async function getStaticPaths() {
-  return Object.keys(categories).map((category) => ({
-    params: { category },
-  }));
+  const posts = await getCollection('blog', (p) => !p.data.draft);
+  return (Object.keys(categories) as CategoryKey[]).flatMap((category) => {
+    const categoryTags: readonly string[] = categories[category].tags;
+    const matching = posts
+      .filter((p) => p.data.tags.some((t) => categoryTags.includes(t.toLowerCase())))
+      .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+    return paginate(matching, POSTS_PER_PAGE).map((page) => ({
+      params: { category, page: pageParam(page.current) },
+      props: { category, page },
+    }));
+  });
 }
 
-const { category } = Astro.params;
-const categoryData = categories[category as CategoryKey];
-
-if (!categoryData) {
-  return Astro.redirect('/404');
+interface Props {
+  category: CategoryKey;
+  page: Page<CollectionEntry<'blog'>>;
 }
+
+const { category, page } = Astro.props;
+const categoryData = categories[category];
 
 const allPosts = await getCollection('blog', (p) => !p.data.draft);
-
-// Filter posts that have any of the category's tags
-const posts = allPosts
-  .filter((p) => p.data.tags.some((t) => categoryData.tags.some((tag) => tag === t.toLowerCase())))
-  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
 
 // Tag counts across all posts for the side nav and the Topics column
 const allTags = countTags(allPosts);
 ---
 
-<BlogPost title={categoryData.title} description={categoryData.description} tags={allTags}>
-  <PostIndex {posts} tags={allTags}>
+<BlogPost
+  title={pageTitle(categoryData.title, page.current)}
+  description={categoryData.description}
+  tags={allTags}
+>
+  <PostIndex {page} basePath={`/categories/${category}/`} tags={allTags}>
     <div class="category-intro">
       <div class={`category-header category-header--${categoryData.color}`}>
         <h1 class="category-title">{categoryData.title}</h1>
@@ -39,7 +50,7 @@ const allTags = countTags(allPosts);
       </div>
       <p class="category-desc">{categoryData.description}</p>
       <p class="category-count">
-        {posts.length} post{posts.length !== 1 ? 's' : ''}
+        {page.total} post{page.total !== 1 ? 's' : ''}
       </p>
     </div>
   </PostIndex>

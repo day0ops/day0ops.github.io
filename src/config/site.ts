@@ -7,6 +7,9 @@ export const SITE = {
   adsId: 'AW-XXXXXXXXXX', // Replace once Google Ads account is set up
 } as const;
 
+/** Maximum posts shown on one page of the landing, tag and category lists. */
+export const POSTS_PER_PAGE = 15;
+
 /** Paths served normally but kept out of the sitemap and marked noindex for search engines. */
 const UNLISTED_PATHS: readonly string[] = ['/mcp-tool-modes/', '/agent-identity/'];
 
