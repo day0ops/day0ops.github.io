@@ -1,0 +1,355 @@
+---
+title: 'Inside agentgateway, Part 2: Deployment Patterns, Security and Governance'
+date: 2026-11-25
+description: 'Where an AI gateway sits decides what it can protect. Four deployment patterns for agentgateway, the MCP OAuth flow step by step, how credentials change hands on the way out, and how platform and app teams share one policy model without stepping on each other.'
+tags: [ai, agentgateway, security, kubernetes, mcp]
+severity: primary
+---
+
+import GatewayDiagram from '../../components/GatewayDiagram.astro';
+
+The first question in every gateway design review is "where does it go?", and the honest answer is usually "it depends, give me the whiteboard". With an AI gateway the question matters more than usual. An agent calling a model is outbound traffic. A user calling your agent is inbound. A developer's IDE calling an MCP server might not touch a cluster at all. Put the gateway in the wrong place and half the traffic you wanted to govern never passes through it.
+
+[Part 1](/blog/agentgateway-why-ai-needs-a-different-gateway/) covered why AI traffic needs a gateway that reads bodies, and how [agentgateway](https://agentgateway.dev) is built around that idea. If you haven't read it, the one thing to carry over is that almost every policy here is a [CEL](https://cel.dev/) expression that can read both the headers and the parsed body.
+
+This part is about putting it to work safely. It covers the shapes you can deploy it in, how the security pieces fit together as flows, and how several teams can share one gateway without a weekly meeting about it. [Part 3](/blog/agentgateway-traffic-observability-day-two/) picks up traffic management, observability and day two operations.
+
+## Where the gateway sits
+
+After a lot of prototyping I keep coming back to four shapes. They aren't exclusive, and a real setup often runs two of them at once.
+
+<GatewayDiagram
+  scene="deploy"
+  caption="Four deployment patterns. The proxy is the same binary in each one. What changes is who calls it and where its configuration comes from."
+/>
+
+| Pattern             | Config comes from             | Reach for it when                                              |
+| ------------------- | ----------------------------- | -------------------------------------------------------------- |
+| Edge gateway        | Gateway API and CRDs over xDS | Users and apps call agents, models and tools you host          |
+| Egress gateway      | Either                        | Your agents call model providers and MCP servers you don't own |
+| Standalone          | A YAML file, hot reloaded     | VMs, laptops, edge boxes, or a quick local setup               |
+| Sidecar to a picker | A YAML file                   | Self-hosted models with an inference scheduler                 |
+
+### Edge gateway on Kubernetes
+
+This is the shape part 1 described. You create a `Gateway` with the `agentgateway` class, and the controller builds a proxy for it. It's worth knowing exactly what "builds a proxy" means, because it's what you'll be looking at when something goes wrong.
+
+For each Gateway you get a Deployment (or a DaemonSet if you ask for one), a Service, a ServiceAccount, a ConfigMap with the proxy's bootstrap config, and a Secret holding a session key that all replicas of that Gateway share. The Service is a `LoadBalancer` unless the Gateway's addresses say it should only be reachable inside the cluster. You don't get a HorizontalPodAutoscaler or a PodDisruptionBudget unless you ask, and you ask through [`AgentgatewayParameters`](https://agentgateway.dev/docs/kubernetes/latest/documentation/setup/customize/), which accepts overlays for the Deployment, Service, HPA and PDB along with typed fields for the image, resources, environment and shutdown timings.
+
+Two details shape how you carve things up between teams:
+
+- **It's one proxy per Gateway.** Several Gateways can't share a set of proxy pods. If you want several teams on the same pods with their own hostnames and certificates, the tool for that is a `ListenerSet` attached to a shared Gateway. If you want hard isolation, give each team a Gateway and they get their own pods, their own identity and their own slice of config.
+- **You can fence off namespaces.** The controller's [`discoveryNamespaceSelectors`](https://agentgateway.dev/docs/kubernetes/latest/documentation/install/advanced/) setting limits which namespaces it reads config from at all. Routes attaching across namespaces follow the normal Gateway API `allowedRoutes` rules, which I covered in the [Gateway API post](/blog/kubernetes-gateway-api/).
+
+### Egress gateway for agents
+
+This is the pattern I think most teams will end up needing and few start with. Agents make outbound calls: to model providers, to SaaS MCP servers, to whatever a tool decides to fetch. An egress gateway is where you decide which of those are allowed and attach the credentials, so the agent itself never holds a provider key.
+
+agentgateway can act as an HTTP `CONNECT` proxy, which means anything that honours `HTTPS_PROXY` can be pointed at it with no code changes. From there you pick how deep you want to look:
+
+- **Allowlist by hostname, no decryption.** The gateway reads the server name from the TLS handshake and forwards the encrypted connection if the name is on the list.
+- **Terminate selectively.** Named hosts, say your model provider, are terminated so LLM policies apply. Everything else passes through under the allowlist.
+- **Terminate everything.** The gateway mints a certificate per hostname from a CA your clients trust, so HTTP policies apply to all outbound traffic. This is powerful and invasive in equal measure, so it's one to discuss with your security team before you turn it on.
+
+The first mode is short enough to show whole. This is the project's egress example with the hostname list shortened:
+
+```yaml
+binds:
+  - port: 3000
+    tunnelProtocol: connect
+    listeners: []
+
+gateways:
+  secure:
+    port: 443
+    listeners:
+      - name: public-egress
+        hostname: '*'
+        protocol: TLS
+
+tcpRoutes:
+  - name: public-egress-allowlist
+    gateways: secure/public-egress
+    hostnames:
+      - pypi.org
+      - api.github.com
+    backends:
+      - dynamic: {}
+```
+
+Anything not on the list fails to connect. If your network already forces traffic through a corporate proxy, the gateway can chain to it.
+
+On Kubernetes with [Istio ambient](/blog/istio-ambient-mesh/) there's a tidier option. The proxy speaks HBONE, the mesh's tunnel protocol, and gets a workload identity from Istio. The [ambient egress guide](https://agentgateway.dev/docs/kubernetes/latest/integrations/istio/ambient-egress/) sets the gateway up as the waypoint for an external host, so workloads keep calling `api.openai.com` directly and the mesh steers the traffic through the gateway without the application knowing. The agent doesn't get a say in whether it's governed, which is how it should be.
+
+### Standalone
+
+Part 1 covered standalone mode, so I'll only add the operational details. The config file is watched and reloaded on change. A standalone gateway can take xDS from a control plane at the same time as its file, the two feed the same internal model. And there's a Helm chart for running standalone config inside a cluster when you want the file-based model with Kubernetes doing the scheduling. If you run several replicas that way, they can share a Postgres database for request logs and for config changed through the UI.
+
+Standalone is also the answer to "what about laptops?". The repo includes an example for Microsoft Intune that checks managed AI clients are pointed at an approved gateway address, which is the fleet version of the same governance idea.
+
+### Sidecar
+
+The smallest shape is the gateway running inside someone else's pod. The main case today is self-hosted inference, where it sits next to an endpoint picker that knows which model server pod should take each request. That one deserves room to breathe, so I've covered inference with llm-d in a [separate post](/blog/agentgateway-llm-d-inference/).
+
+A cousin of this pattern is MCP over stdio. The gateway can start an MCP server as a child process and expose it over HTTP with authentication in front, which turns a tool that was written for one developer's laptop into something a team can share.
+
+Whatever the shape, the proxy keeps the same housekeeping ports: `15000` for admin, bound to localhost, `15020` for metrics and `15021` for readiness. The controller serves xDS on `9978`.
+
+## Security
+
+Security in agentgateway is layered, and it helps to think of it as four questions.
+
+**Who are you?** Inbound authentication covers the usual suspects: JWT with one or more issuers and JWKS fetched from a URL, API keys (stored as SHA-256 hashes and compared in constant time), basic auth, mutual TLS, and a full OIDC browser flow for humans. MCP gets its own OAuth handling, which is interesting enough that it has a section to itself below.
+
+**What are you allowed to do?** [CEL authorization rules](https://agentgateway.dev/docs/kubernetes/latest/documentation/security/authorization/) come in three flavours: `allow`, `deny` and `require`. They can be applied to connections, to HTTP requests, to individual models, and to MCP tools, prompts and resources. If you'd rather keep decisions in an existing policy engine, there's external authorization, also covered below.
+
+**What is in the traffic?** [Guardrails](https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/guardrails/) can run on the request, the response or both. The built-in engine is regex based. It ships with detectors for credit cards, US Social Security numbers, Canadian SINs, email addresses and phone numbers, and you can add patterns of your own for whatever your company considers a secret. A match can reject the request, mask the text, or just record it. For heavier lifting there are integrations with OpenAI moderation, AWS Bedrock Guardrails, Google Model Armor, Azure Content Safety, and a generic webhook for your own service. MCP traffic has its own guardrail chain that can inspect or rewrite individual tool calls.
+
+**Is the wire safe?** TLS is rustls on top of aws-lc, with an optional FIPS build that refuses to start if the crypto provider isn't really in FIPS mode. The default key exchange includes the hybrid post-quantum group X25519MLKEM768, so if you read my [post-quantum encryption post](/blog/post-quantum-encryption/) and wondered when you'd get it for free, here's one answer. Upstream connections can use SPIFFE identities, and the proxy can join an [Istio ambient mesh](/blog/istio-ambient-mesh/) and speak HBONE to workloads.
+
+That's the inventory. The rest of this section is about how the pieces behave in a real flow, because that's where the surprises are.
+
+### The MCP OAuth flow, step by step
+
+MCP authorization is built on OAuth 2.1. The MCP server is a protected resource, an identity provider issues tokens, and the client is expected to discover all of this on its own. In practice the gateway plays the protected resource on behalf of every MCP server behind it.
+
+<GatewayDiagram
+  scene="mcpauth"
+  caption="An MCP tool call with OAuth. The gateway answers the discovery questions itself, checks the token and the tool rules, and swaps the credential before the call goes upstream."
+/>
+
+Walking through it:
+
+1. The client calls the MCP endpoint with no token.
+2. The gateway replies `401` with a `WWW-Authenticate` header that points at a protected resource metadata URL. That URL is on the gateway.
+3. The client fetches the metadata, learns which authorization server to use, and asks for that server's metadata too. The gateway serves both. For the second it fetches the identity provider's discovery document and adapts it on the way through.
+4. The client sends the user through the provider's login and gets a token.
+5. The client retries the call with the token.
+6. The gateway validates the token against the provider's keys, checking signature, issuer, audience and expiry. Then it runs MCP guardrails, then the tool authorization rules.
+7. If the upstream needs a different credential, the gateway gets one.
+8. The call goes to the MCP server.
+9. The result comes back to the client.
+
+Step 3 hides most of the work. Identity providers implement the OAuth specs MCP relies on to very different degrees, and the gateway has a `provider` setting that papers over the gaps:
+
+| Provider  | What the gateway does for you                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------ |
+| Auth0     | Adds the `audience` parameter Auth0 wants in place of the standard resource indicator                              |
+| Okta      | Same audience fix, and proxies client registration because the browser can't call Okta's endpoint directly         |
+| Keycloak  | Proxies client registration for the same cross-origin reason                                                       |
+| Entra     | Fronts the authorize and token endpoints, strips the resource parameter Entra rejects, and advertises PKCE support |
+| Authentik | Supplies a registration endpoint the provider doesn't have                                                         |
+| Descope   | Proxies registration to Descope's management API                                                                   |
+
+If you've ever wired MCP auth to two identity providers by hand, you'll know how much they disagree. It's the kind of glue nobody wants to write twice, which is a good argument for having it in a gateway.
+
+Two caveats from prototyping. First, part 1 mentioned that the latest MCP revision deprecates dynamic client registration in favour of client ID metadata documents. The gateway doesn't support those documents yet. What you can do is set a fixed `clientId`, and the gateway answers registration requests itself with that client, which sidesteps registration for providers that don't offer it. Second, the mode matters. `strict` is the default and requires a token. `optional` and `permissive` never send the `401`, so a client is never prompted to log in. That's handy for a migration and easy to leave on by accident.
+
+On Kubernetes the whole thing is a backend policy. This is trimmed from the project's test fixtures:
+
+```yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: mcp-authn
+spec:
+  targetRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: tools
+  backend:
+    mcp:
+      authentication:
+        issuer: http://keycloak:7080/realms/mcp
+        provider: Keycloak
+        audiences:
+          - account
+        jwks:
+          jwksPath: realms/mcp/protocol/openid-connect/certs
+          backendRef:
+            group: ''
+            kind: Service
+            name: keycloak
+            port: 7080
+        resourceMetadata:
+          resource: http://tools.example.com/mcp
+      authorization:
+        policy:
+          matchExpressions:
+            - 'mcp.tool.name == "echo"'
+            - 'jwt.sub == "test-user" && mcp.tool.name == "add"'
+```
+
+The `authorization` block at the bottom is the part I'd show a security reviewer. Rules are CEL over the tool, prompt or resource being touched and the caller's claims. They apply twice. A tool the caller isn't allowed to use is rejected on `tools/call`, and it's also removed from the `tools/list` response, so the model never sees it and never tries. That second half matters more than it looks. A tool that isn't in the list can't be picked by a model that's been talked into something. The docs cover this under [MCP auth](https://agentgateway.dev/docs/kubernetes/latest/documentation/mcp/auth/) and [tool access](https://agentgateway.dev/docs/kubernetes/latest/documentation/mcp/tool-access/).
+
+### Credentials on the way out
+
+Part 1 made the point that credentials stop at the gateway. Here's what "the gateway attaches the real one" can mean. All of these are [backend authentication](https://agentgateway.dev/docs/kubernetes/latest/documentation/security/backend-authn/) and work the same for LLM providers, MCP servers and plain HTTP upstreams.
+
+- **A static key**, from a Secret, placed in whatever header the upstream wants.
+- **Cloud identity.** GCP and Azure tokens are fetched and refreshed for you. AWS requests are SigV4 signed, and the signing happens last, after every transformation, since changing a signed request afterwards would break the signature.
+- **Passthrough.** The caller's validated token is forwarded as is. Inbound JWT auth strips the token by default, so passthrough is a decision you make and can see in config.
+- **A freshly signed JWT** with claims you choose and a short lifetime, for upstreams that trust the gateway as an issuer.
+- **OAuth token exchange.** The gateway trades the user's token for one scoped to the upstream, using RFC 8693. The upstream sees a token meant for it, with the user's identity intact, and the user's original token never leaves the gateway.
+- **Cross-app access.** A two-step exchange for the case where the user's identity provider and the upstream's authorization server are different companies. The gateway gets an identity assertion from the first and trades it at the second.
+
+Token exchange is the one I'd reach for with agents acting on behalf of a user. It looks like this in a standalone config, from the project's example:
+
+```yaml
+backends:
+  - host: localhost:18080
+    policies:
+      backendAuth:
+        oauthTokenExchange:
+          host: localhost:7080
+          path: /realms/backend-oauth/protocol/openid-connect/token
+          clientAuth:
+            clientId: requester-client
+            clientSecret: requester-secret
+            method: clientSecretBasic
+          audiences:
+            - target-client
+```
+
+Exchanged tokens are cached, so a chatty agent doesn't hammer your identity provider on every tool call.
+
+### Asking someone else
+
+If your organisation already has a policy engine, [external authorization](https://agentgateway.dev/docs/kubernetes/latest/documentation/security/extauth/) lets the gateway ask it. There are two modes. The gRPC mode speaks Envoy's `ext_authz` protocol, so anything already integrated with Envoy plugs straight in. The HTTP mode is more flexible than it sounds: the path, the headers and the body of the check request are all CEL expressions, and you can pull values out of the response for later rules to use.
+
+A few behaviours worth knowing before you depend on it:
+
+- If the authorization service is down, the default is to deny. You can change that to allow, or to deny with a status of your choosing.
+- The request body can be included in the check, up to a size limit that defaults to 8 KiB. Bigger than that and the request is rejected.
+- Decisions can be cached under a key you define.
+
+That flexibility is how the repo's AuthZEN example works without any AuthZEN-specific code. It posts a subject, resource and action built from the JWT and the MCP tool name, reads `decision` from the reply, and a normal authorization rule requires it to be true.
+
+### The order things run in
+
+When two controls interact, the order decides the outcome, so it's worth having in your head. For one request it goes like this:
+
+1. **Gateway-level policies**, before a route is even chosen: CORS, OIDC, JWT, basic auth, API key, budget, external authorization, authorization rules.
+2. **Route-level policies**: the same chain again, then local and global rate limits, then transformations.
+3. **Backend-level policies**: authorization, external authorization, then the upstream credential.
+4. **For LLM traffic**: prompt enrichment and request guardrails, then the token rate limit, then SigV4 signing if it's AWS. Response guardrails run on the way back.
+5. **For MCP traffic**: MCP authentication, then per call the MCP guardrails followed by the tool authorization rules, then the upstream call with its own credential.
+
+A couple of things fall out of that. A request turned away by authentication or authorization at the Gateway or route level never spends rate limit. And a prompt blocked by a request guardrail doesn't count against the token limit.
+
+## Governance
+
+Part 1 introduced `AgentgatewayPolicy` and its three sections, `frontend`, `traffic` and `backend`. That's enough to write a policy. To run a shared gateway you also need to know what happens when several people write policies that touch the same request.
+
+<GatewayDiagram
+  scene="governance"
+  caption="Three owners, one request. The controller ships each policy to the proxy as written, and the proxy works out the effective policy when the request arrives."
+/>
+
+### How policies combine
+
+Policies are merged in the proxy, per request, one field at a time. Each kind of setting, JWT auth, rate limit, timeout and so on, is its own slot. The proxy walks from the least specific attachment to the most specific: Gateway, ListenerSet, listener, route, route rule. A more specific policy replaces the slot it sets and leaves the others alone. So a route that brings its own JWT settings replaces the Gateway's JWT settings and still inherits the Gateway's rate limit.
+
+Three rules cover most of the questions I've had:
+
+- **Narrower wins, by default.** That's the walk described above.
+- **`strategy.inheritance: Override` locks a slot.** Set on a Gateway-level policy, it stops anything more specific from replacing that field. The lock is per field, so locking a timeout doesn't freeze everything else in the policy.
+- **Two policies on the same target? The older one wins.** Ties are broken by name. It's predictable, although it does mean deleting and recreating a policy can change who wins.
+
+One gap to be aware of: a policy's status tells you whether it was accepted and attached, but it won't tell you that another policy overrode one of its fields. For that you trace a request, which I'll come to.
+
+### What a platform team can lock down
+
+Authorization rules are the exception to "narrower wins". Rules from every level are collected and evaluated together:
+
+- any `Deny` that matches rejects the request
+- every `Require` has to pass
+- if there are `Allow` rules, at least one has to match
+
+So a `Require` or `Deny` set at the Gateway can't be undone by a route owner. An `Allow` can be widened, since a route-level `Allow` is one more way to get in. If you're the platform team, write your guardrails as `Require`.
+
+There's a second reason to prefer `Require`. If a `Deny` expression fails to evaluate, it doesn't match, and the request carries on. A `Require` that fails to evaluate doesn't pass. The same asymmetry applies to an expression that's plain invalid: the proxy swaps it for one that always fails, so a bad `Require` or `Allow` blocks traffic, and a bad `Deny` blocks nothing. I'd rather be paged for the first kind of mistake.
+
+The other lever is plain Kubernetes. A policy can only target things in its own namespace, and it can only read Secrets from its own namespace. So whoever has write access to the Gateway's namespace owns the Gateway-level rules, and RBAC on the four resource kinds does the rest:
+
+| Resource                 | What it controls                             | Who usually owns it      |
+| ------------------------ | -------------------------------------------- | ------------------------ |
+| `AgentgatewayParameters` | How the proxy pods are deployed              | Platform team            |
+| `AgentgatewayPolicy`     | Behaviour attached to Gateways and routes    | Platform and app teams   |
+| `AgentgatewayBackend`    | A destination: a provider, an MCP server     | Whoever owns the account |
+| `AgentgatewayModel`      | A model clients can ask for, real or virtual | Platform or model owner  |
+
+### Who can use which model, and how much
+
+Access to models can be governed at the model itself. An `AgentgatewayModel` carries its own authorization rules that a caller has to satisfy to use it, and a visibility setting of public or internal. That's the natural place for "only the research group can call the expensive one". The docs call this [CEL-based RBAC](https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/rbac/).
+
+Usage is governed with rate limits keyed on whatever identifies a caller. The key is a CEL expression, so per user, per team and per user per model are all the same feature. From the project's test fixtures:
+
+```yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: team-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+  traffic:
+    rateLimit:
+      local:
+        - requests: 60
+          unit: Minutes
+          key: jwt.sub
+        - tokens: 100000
+          unit: Hours
+          key: jwt.team
+        - tokens: 20000
+          unit: Hours
+          key: jwt.sub + "/" + llm.requestModel
+```
+
+That's sixty requests a minute per user, a hundred thousand tokens an hour per team, and a tighter token allowance per user per model, all in one policy. Local limits are counted per proxy replica. If you need one shared count across replicas, the [global rate limit](https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/rate-limit/) option uses the same keys against a shared service.
+
+API keys fit the same model. On Kubernetes they come from Secrets, each key can carry metadata such as a team or a tier, and that metadata is available to every CEL expression. A rule like `apiKey.group == 'sales'` works anywhere a JWT claim would.
+
+One honest limit. Standalone mode goes further than Kubernetes here today. In a standalone config, a key can have a budget in dollars or tokens over a window, with a choice between blocking and only flagging, plus a list of models it may use, and `agctl` can mint such a key and show it to you once. Those two features aren't in the Kubernetes resources yet. On a cluster you get there with token rate limits and model authorization, which covers most of it, although a dollar budget is the thing finance asks for by name. Worth knowing too that a budget is checked before a request and charged after the response, so the request that crosses the line still completes.
+
+### When the config is wrong
+
+A shared gateway lives or dies on what happens when someone applies something broken. Here's how it behaves.
+
+A policy with a CEL expression that doesn't parse is still admitted by the API server, since the CRD only checks its length. The controller notices, and reports the policy as `Accepted` with the reason `PartiallyValid` and a message saying what's wrong. The proxy gets the rest of the policy and treats the broken expression as described above. So check status after you apply, and alert on `PartiallyValid` if you can.
+
+A backend policy that points at a Secret that doesn't exist gets the same status, and requests to that backend fail with a `500` until it's fixed. They aren't sent upstream without a credential, and for GCP the gateway goes out of its way not to fall back to whatever identity the pod happens to have.
+
+### Proving it
+
+Rules only help in an audit if you can show they were enforced. These are the things I'd point an auditor at:
+
+- **The access log** has a `reason` for every rejected request, naming the control that stopped it: JWT auth, API key, authorization, rate limit, guardrail, model routing. Guardrail outcomes are a structured list with the phase, the guard and the action taken.
+- **The request log store** is optional and keeps one row per request in SQLite or Postgres, with caller, model, tokens, cost and status. The built-in UI searches it.
+- **A live trace.** `agctl proxy trace` shows, for one request, which policies were selected after merging and how each authorization rule evaluated. It's the only place you can see the effective policy, and it's the answer to "why did my route's setting not apply". The docs have a [walkthrough](https://agentgateway.dev/docs/kubernetes/latest/documentation/operations/trace-requests/).
+- **The config dump** shows what a proxy is running with secrets redacted. The same care shows up in expressions: the raw bearer token is redacted by default when a CEL expression reads it, and you have to ask for it explicitly.
+
+## Why self-hosted matters here
+
+There are plenty of hosted AI gateways, and for a side project they're a fine choice. For anything with real data I'd rather run my own, and the reasons are mostly about what a gateway sees.
+
+**It sees everything.** Every prompt, every completion, every tool call and its arguments. That's the most sensitive stream of data your company produces right now, and a SaaS gateway means sending all of it through a third party before it reaches the model provider you already had to trust. Self-hosted, it stays in your network, and the logs with prompts in them land in your storage under your retention rules.
+
+**It holds the keys.** The gateway has the credentials for every provider you use. I'd want those in my own cluster's Secrets, behind my own RBAC.
+
+**It's in the path of every request.** A hosted gateway is another network hop and another company's uptime in front of your product. Self-hosted, the gateway sits next to your workloads, and when you run local models it can be on the same node as the GPU.
+
+**There's no meter.** Hosted gateways tend to charge per request or as a percentage of spend. An open source gateway costs what the pods cost.
+
+**You can read it.** When a guardrail does something surprising, you can go and find out why, and fix it if you need to. The project is Apache 2.0 under the Linux Foundation with an open governance charter, so it's not one vendor's decision whether it stays that way.
+
+The trade is that you operate it, and that's a real cost. It's why the day two story in part 3 matters as much as the feature list.
+
+## What's next
+
+That's the gateway deployed, secured and shared between teams. [Part 3](/blog/agentgateway-traffic-observability-day-two/) is about the request once it's allowed through: where it gets sent, what it cost, how the thing scales and what day two looks like. Self-hosted inference with llm-d has a [post of its own](/blog/agentgateway-llm-d-inference/).
+
+If you'd like to try the flows in this post without assembling them by hand, I maintain the [agentgateway field kit](https://github.com/day0ops/agentgateway-field-kit), a project that lets anyone provision a local or cloud install of agentgateway and deploys a library of demo use cases in one command.

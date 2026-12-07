@@ -1,0 +1,683 @@
+---
+import rough from 'roughjs';
+
+/**
+ * Hand-drawn style SVG diagrams for the agentgateway posts. Scenes are laid out in a fixed logical
+ * coordinate space as wide as the article column, sketched with rough.js at build time and
+ * coloured with the theme's CSS variables.
+ * @prop scene Which diagram to draw.
+ * @prop caption Shown under the diagram and used as its accessible name.
+ */
+interface Props {
+  scene: 'k8s' | 'request' | 'deploy' | 'mcpauth' | 'governance' | 'telemetry' | 'inference';
+  caption: string;
+}
+
+type Tone = 'plain' | 'accent';
+type Box = { x: number; y: number; w: number; h: number; title: string; sub?: string; tone?: Tone };
+type Point = [number, number];
+type Arrow = {
+  from: Point;
+  to: Point;
+  label?: string;
+  both?: boolean;
+  /** Where along the arrow the label sits, 0 to 1. Defaults to the midpoint. */
+  labelAt?: number;
+};
+type Line = { from: Point; to: Point };
+type Label = { x: number; y: number; text: string; bold?: boolean; anchor?: 'start' | 'middle' };
+type Frame = { x: number; y: number; w: number; h: number };
+type Scene = {
+  height: number;
+  frames?: Frame[];
+  lines?: Line[];
+  boxes: Box[];
+  arrows: Arrow[];
+  labels?: Label[];
+};
+
+const WIDTH = 720;
+
+const k8s: Scene = {
+  height: 646,
+  frames: [
+    { x: 16, y: 120, w: 688, h: 136 },
+    { x: 142, y: 330, w: 412, h: 222 },
+  ],
+  labels: [
+    { x: 360, y: 144, text: 'Controller', bold: true, anchor: 'middle' },
+    { x: 360, y: 163, text: 'Go, every replica serves xDS', anchor: 'middle' },
+    { x: 158, y: 354, text: 'Data plane', bold: true },
+    { x: 158, y: 373, text: 'Rust, one per Gateway' },
+  ],
+  boxes: [
+    {
+      x: 16,
+      y: 40,
+      w: 688,
+      h: 54,
+      title: 'Kubernetes API server',
+      sub: 'Gateway, HTTPRoute, AgentgatewayPolicy, AgentgatewayBackend, Secrets, Pods',
+    },
+    {
+      x: 32,
+      y: 180,
+      w: 200,
+      h: 54,
+      title: 'krt collections',
+      sub: 'watch, translate, write status',
+    },
+    {
+      x: 260,
+      y: 180,
+      w: 200,
+      h: 54,
+      title: 'xDS server :9978',
+      sub: 'delta, scoped per Gateway',
+      tone: 'accent',
+    },
+    { x: 488, y: 180, w: 200, h: 54, title: 'Deployer', sub: 'renders a proxy per Gateway' },
+    {
+      x: 260,
+      y: 392,
+      w: 200,
+      h: 48,
+      title: 'Config stores',
+      sub: 'swapped in place, no restart',
+    },
+    {
+      x: 158,
+      y: 474,
+      w: 380,
+      h: 60,
+      title: 'Request pipeline',
+      sub: 'authn, authz, limits, guardrails, routing',
+      tone: 'accent',
+    },
+    { x: 16, y: 478, w: 102, h: 52, title: 'Agents', sub: 'apps, IDEs' },
+    { x: 578, y: 436, w: 126, h: 40, title: 'LLM providers' },
+    { x: 578, y: 484, w: 126, h: 40, title: 'MCP servers' },
+    { x: 578, y: 532, w: 126, h: 40, title: 'Agents, APIs' },
+    { x: 240, y: 590, w: 240, h: 40, title: 'Prometheus, OTLP collector' },
+  ],
+  arrows: [
+    { from: [132, 94], to: [132, 180], both: true, label: 'watch, status' },
+    { from: [232, 207], to: [260, 207] },
+    { from: [360, 234], to: [360, 392], label: 'delta xDS' },
+    { from: [520, 234], to: [520, 330], label: 'creates' },
+    { from: [360, 440], to: [360, 474] },
+    { from: [118, 504], to: [158, 504] },
+    { from: [538, 496], to: [578, 460] },
+    { from: [538, 504], to: [578, 504] },
+    { from: [538, 512], to: [578, 548] },
+    { from: [360, 534], to: [360, 590], label: 'metrics, traces, logs' },
+  ],
+};
+
+const request: Scene = {
+  height: 326,
+  labels: [{ x: 16, y: 24, text: 'Highlighted stages have to read the body', bold: true }],
+  boxes: [
+    { x: 16, y: 40, w: 154, h: 56, title: 'Accept and TLS', sub: 'SNI picks the listener' },
+    { x: 194, y: 40, w: 154, h: 56, title: 'Gateway policies', sub: 'optional pre-routing' },
+    { x: 372, y: 40, w: 154, h: 56, title: 'Route match', sub: 'Gateway API rules' },
+    { x: 550, y: 40, w: 154, h: 56, title: 'Route policies', sub: 'authn, authz, limits' },
+    {
+      x: 550,
+      y: 150,
+      w: 154,
+      h: 56,
+      title: 'Read the body',
+      sub: 'model, messages, tools',
+      tone: 'accent',
+    },
+    { x: 372, y: 150, w: 154, h: 56, title: 'Backend policies', sub: 'provider key injected' },
+    {
+      x: 194,
+      y: 150,
+      w: 154,
+      h: 56,
+      title: 'LLM policies',
+      sub: 'guardrails, token check',
+      tone: 'accent',
+    },
+    { x: 16, y: 150, w: 154, h: 56, title: 'Upstream call', sub: 'P2C, failover, retries' },
+    {
+      x: 16,
+      y: 260,
+      w: 154,
+      h: 56,
+      title: 'Response stream',
+      sub: 'translate, run guards',
+      tone: 'accent',
+    },
+    {
+      x: 194,
+      y: 260,
+      w: 154,
+      h: 56,
+      title: 'Count tokens',
+      sub: 'usage in last chunk',
+      tone: 'accent',
+    },
+    {
+      x: 372,
+      y: 260,
+      w: 154,
+      h: 56,
+      title: 'Settle',
+      sub: 'limits, cost, budgets',
+      tone: 'accent',
+    },
+    { x: 550, y: 260, w: 154, h: 56, title: 'Telemetry', sub: 'fields chosen by CEL' },
+  ],
+  arrows: [
+    { from: [170, 68], to: [194, 68] },
+    { from: [348, 68], to: [372, 68] },
+    { from: [526, 68], to: [550, 68] },
+    { from: [627, 96], to: [627, 150] },
+    { from: [550, 178], to: [526, 178] },
+    { from: [372, 178], to: [348, 178] },
+    { from: [194, 178], to: [170, 178] },
+    { from: [93, 206], to: [93, 260] },
+    { from: [170, 288], to: [194, 288] },
+    { from: [348, 288], to: [372, 288] },
+    { from: [526, 288], to: [550, 288] },
+  ],
+};
+
+// One deployment shape per panel: callers, the gateway, what it fronts, and what feeds it.
+const deployPanel = (
+  px: number,
+  py: number,
+  p: {
+    name: string;
+    caller: [string, string];
+    gateway: string;
+    upstream: [string, string];
+    feed: [string, string];
+    feedLabel: string;
+    feedBoth?: boolean;
+  },
+): Required<Pick<Scene, 'frames' | 'labels' | 'boxes' | 'arrows'>> => ({
+  frames: [{ x: px, y: py, w: 336, h: 196 }],
+  labels: [{ x: px + 16, y: py + 27, text: p.name, bold: true }],
+  boxes: [
+    { x: px + 12, y: py + 44, w: 76, h: 52, title: p.caller[0], sub: p.caller[1] },
+    {
+      x: px + 108,
+      y: py + 44,
+      w: 116,
+      h: 52,
+      title: 'agentgateway',
+      sub: p.gateway,
+      tone: 'accent',
+    },
+    { x: px + 244, y: py + 44, w: 80, h: 52, title: p.upstream[0], sub: p.upstream[1] },
+    { x: px + 108, y: py + 132, w: 116, h: 48, title: p.feed[0], sub: p.feed[1] },
+  ],
+  arrows: [
+    { from: [px + 88, py + 70], to: [px + 108, py + 70] },
+    { from: [px + 224, py + 70], to: [px + 244, py + 70] },
+    {
+      from: [px + 166, py + 132],
+      to: [px + 166, py + 96],
+      label: p.feedLabel,
+      both: p.feedBoth,
+    },
+  ],
+});
+
+const deployPanels = [
+  deployPanel(16, 16, {
+    name: 'Edge gateway on Kubernetes',
+    caller: ['Clients', 'and apps'],
+    gateway: 'one per Gateway',
+    upstream: ['LLMs', 'MCP, A2A'],
+    feed: ['Controller', 'Gateway API'],
+    feedLabel: 'xDS',
+  }),
+  deployPanel(368, 16, {
+    name: 'Egress gateway for agents',
+    caller: ['Agents', 'in cluster'],
+    gateway: 'allowlist, TLS',
+    upstream: ['Internet', 'LLMs, MCP'],
+    feed: ['Secrets', 'provider keys'],
+    feedLabel: 'injected',
+  }),
+  deployPanel(16, 228, {
+    name: 'Standalone on a VM or laptop',
+    caller: ['Apps', 'and IDEs'],
+    gateway: 'single binary',
+    upstream: ['LLMs', 'MCP, A2A'],
+    feed: ['config.yaml', 'hot reloaded'],
+    feedLabel: 'file watch',
+  }),
+  deployPanel(368, 228, {
+    name: 'Sidecar to an endpoint picker',
+    caller: ['Clients', 'any app'],
+    gateway: 'same pod',
+    upstream: ['Models', 'vLLM pods'],
+    feed: ['Picker', 'scores pods'],
+    feedLabel: 'ext_proc',
+    feedBoth: true,
+  }),
+];
+
+const deploy: Scene = {
+  height: 440,
+  frames: deployPanels.flatMap((p) => p.frames),
+  labels: deployPanels.flatMap((p) => p.labels),
+  boxes: deployPanels.flatMap((p) => p.boxes),
+  arrows: deployPanels.flatMap((p) => p.arrows),
+};
+
+// Lifeline x positions for the MCP OAuth sequence.
+const CLIENT = 90;
+const GATEWAY = 280;
+const IDP = 475;
+const SERVER = 649;
+
+const mcpauth: Scene = {
+  height: 486,
+  lines: [CLIENT, GATEWAY, IDP, SERVER].map((x) => ({ from: [x, 60], to: [x, 474] })),
+  boxes: [
+    { x: 25, y: 16, w: 130, h: 44, title: 'MCP client' },
+    { x: 215, y: 16, w: 130, h: 44, title: 'agentgateway', tone: 'accent' },
+    { x: 400, y: 16, w: 150, h: 44, title: 'Identity provider' },
+    { x: 594, y: 16, w: 110, h: 44, title: 'MCP server' },
+    {
+      x: 160,
+      y: 300,
+      w: 240,
+      h: 52,
+      title: '6. Verify and authorize',
+      sub: 'JWT, guardrails, then tool rules',
+      tone: 'accent',
+    },
+  ],
+  arrows: [
+    { from: [CLIENT, 104], to: [GATEWAY, 104], label: '1. tools/call, no token' },
+    { from: [GATEWAY, 140], to: [CLIENT, 140], label: '2. 401 + metadata URL' },
+    { from: [CLIENT, 176], to: [GATEWAY, 176], label: '3. fetch auth metadata' },
+    { from: [GATEWAY, 212], to: [IDP, 212], label: 'discovery, adapted per IdP' },
+    { from: [CLIENT, 248], to: [IDP, 248], label: '4. authorize, get token', labelAt: 0.25 },
+    { from: [CLIENT, 284], to: [GATEWAY, 284], label: '5. tools/call + Bearer' },
+    { from: [GATEWAY, 392], to: [IDP, 392], both: true, label: '7. token exchange' },
+    { from: [GATEWAY, 428], to: [SERVER, 428], label: '8. call, new credential', labelAt: 0.26 },
+    { from: [SERVER, 464], to: [CLIENT, 464], label: '9. result', labelAt: 0.83 },
+  ],
+};
+
+const governance: Scene = {
+  height: 292,
+  frames: [{ x: 500, y: 24, w: 204, h: 252 }],
+  labels: [
+    { x: 16, y: 30, text: 'Owner', bold: true },
+    { x: 190, y: 30, text: 'What they attach', bold: true },
+    { x: 516, y: 47, text: 'Merged per request', bold: true },
+  ],
+  boxes: [
+    { x: 16, y: 44, w: 140, h: 56, title: 'Platform team', sub: 'runs the Gateway' },
+    { x: 16, y: 124, w: 140, h: 56, title: 'App team', sub: 'owns its routes' },
+    { x: 16, y: 204, w: 140, h: 56, title: 'Backend owner', sub: 'holds the account' },
+    {
+      x: 190,
+      y: 44,
+      w: 210,
+      h: 56,
+      title: 'Policy on the Gateway',
+      sub: 'JWT, Require rules, limits',
+    },
+    {
+      x: 190,
+      y: 124,
+      w: 210,
+      h: 56,
+      title: 'Policy on a route',
+      sub: 'Allow rules, token limits',
+    },
+    {
+      x: 190,
+      y: 204,
+      w: 210,
+      h: 56,
+      title: 'Policy on a backend',
+      sub: 'keys, guardrails, tool rules',
+    },
+    {
+      x: 512,
+      y: 62,
+      w: 180,
+      h: 56,
+      title: 'Narrower wins',
+      sub: 'one field at a time',
+      tone: 'accent',
+    },
+    {
+      x: 512,
+      y: 134,
+      w: 180,
+      h: 56,
+      title: 'Override locks',
+      sub: 'platform keeps a field',
+      tone: 'accent',
+    },
+    {
+      x: 512,
+      y: 206,
+      w: 180,
+      h: 56,
+      title: 'Authz adds up',
+      sub: 'Require and Deny stick',
+      tone: 'accent',
+    },
+  ],
+  arrows: [
+    { from: [156, 72], to: [190, 72] },
+    { from: [156, 152], to: [190, 152] },
+    { from: [156, 232], to: [190, 232] },
+    { from: [400, 72], to: [500, 140] },
+    { from: [400, 152], to: [500, 152] },
+    { from: [400, 232], to: [500, 164] },
+  ],
+};
+
+const telemetry: Scene = {
+  height: 326,
+  boxes: [
+    { x: 16, y: 20, w: 176, h: 54, title: 'Parsed request', sub: 'caller, model, tools' },
+    { x: 16, y: 96, w: 176, h: 54, title: 'Response stream', sub: 'tokens, first token time' },
+    { x: 16, y: 172, w: 176, h: 54, title: 'Price catalogue', sub: 'rate per token' },
+    { x: 16, y: 248, w: 176, h: 54, title: 'Policy outcomes', sub: 'authz, limits, guardrails' },
+    {
+      x: 262,
+      y: 118,
+      w: 196,
+      h: 86,
+      title: 'One record per request',
+      sub: 'fields chosen with CEL',
+      tone: 'accent',
+    },
+    { x: 528, y: 20, w: 176, h: 54, title: 'Metrics', sub: 'Prometheus on :15020' },
+    { x: 528, y: 96, w: 176, h: 54, title: 'Traces', sub: 'OTLP, GenAI conventions' },
+    { x: 528, y: 172, w: 176, h: 54, title: 'Access logs', sub: 'stdout or OTLP' },
+    { x: 528, y: 248, w: 176, h: 54, title: 'Log store and UI', sub: 'SQLite or Postgres' },
+  ],
+  arrows: [
+    { from: [192, 47], to: [262, 140] },
+    { from: [192, 123], to: [262, 154] },
+    { from: [192, 199], to: [262, 168] },
+    { from: [192, 275], to: [262, 182] },
+    { from: [458, 140], to: [528, 47] },
+    { from: [458, 154], to: [528, 123] },
+    { from: [458, 168], to: [528, 199] },
+    { from: [458, 182], to: [528, 275] },
+  ],
+};
+
+const inference: Scene = {
+  height: 316,
+  frames: [{ x: 470, y: 16, w: 234, h: 284 }],
+  labels: [{ x: 486, y: 41, text: 'InferencePool', bold: true }],
+  boxes: [
+    { x: 16, y: 170, w: 96, h: 52, title: 'Client', sub: 'OpenAI API' },
+    { x: 176, y: 30, w: 190, h: 56, title: 'Endpoint picker', sub: 'llm-d scheduler' },
+    {
+      x: 176,
+      y: 160,
+      w: 190,
+      h: 72,
+      title: 'agentgateway',
+      sub: 'auth, limits, guardrails',
+      tone: 'accent',
+    },
+    {
+      x: 486,
+      y: 72,
+      w: 202,
+      h: 56,
+      title: 'vLLM pod',
+      sub: 'prefix already cached',
+      tone: 'accent',
+    },
+    { x: 486, y: 148, w: 202, h: 56, title: 'vLLM pod', sub: 'deep queue' },
+    { x: 486, y: 224, w: 202, h: 56, title: 'vLLM pod', sub: 'cold cache' },
+  ],
+  arrows: [
+    { from: [112, 196], to: [176, 196] },
+    { from: [271, 160], to: [271, 86], both: true, label: 'ext_proc' },
+    { from: [470, 58], to: [366, 58], label: 'metrics' },
+    { from: [366, 186], to: [486, 104] },
+  ],
+};
+
+const SCENES: Record<Props['scene'], Scene> = {
+  k8s,
+  request,
+  deploy,
+  mcpauth,
+  governance,
+  telemetry,
+  inference,
+};
+
+const { scene, caption } = Astro.props;
+const s = SCENES[scene];
+
+type Sketch = { d: string; kind: 'fill' | 'hatch' | 'stroke' };
+
+const gen = rough.generator();
+// Seeds are derived from position so every build draws the same wobble.
+const seedOf = (...n: number[]) =>
+  n.reduce((acc, v) => (acc * 31 + Math.round(v)) % 2147483647, 7) + 1;
+const BASE = {
+  roughness: 1.1,
+  bowing: 1,
+  strokeWidth: 1.5,
+  disableMultiStroke: true,
+  disableMultiStrokeFill: true,
+};
+
+const roundedRect = (x: number, y: number, w: number, h: number, r: number) =>
+  `M ${x + r} ${y} H ${x + w - r} Q ${x + w} ${y} ${x + w} ${y + r} V ${y + h - r} Q ${x + w} ${y + h} ${x + w - r} ${y + h} H ${x + r} Q ${x} ${y + h} ${x} ${y + h - r} V ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
+
+// rough.js reports a filled shape as fill paths plus an outline; the sentinel colours tell them apart.
+const sketch = (drawable: ReturnType<typeof gen.path>, fillKind: 'fill' | 'hatch'): Sketch[] =>
+  gen
+    .toPaths(drawable)
+    .filter((p) => p.stroke !== 'none' || p.fill === 'FILL')
+    .map((p) => ({ d: p.d, kind: p.stroke === 'OUTLINE' ? 'stroke' : fillKind }));
+
+const boxSketch = (b: Box): Sketch[] => {
+  const d = roundedRect(b.x, b.y, b.w, b.h, 8);
+  const seed = seedOf(b.x, b.y, b.w);
+  const solid = sketch(
+    gen.path(d, { ...BASE, seed, stroke: 'OUTLINE', fill: 'FILL', fillStyle: 'solid' }),
+    'fill',
+  );
+  if (b.tone !== 'accent') return solid;
+  const hatch = sketch(
+    gen.path(d, {
+      ...BASE,
+      seed,
+      stroke: 'none',
+      fill: 'FILL',
+      fillStyle: 'hachure',
+      hachureGap: 7,
+      fillWeight: 1,
+    }),
+    'hatch',
+  );
+  return [solid[0], ...hatch, ...solid.slice(1)];
+};
+
+const frameSketch = (f: Frame) =>
+  gen.toPaths(
+    gen.path(roundedRect(f.x, f.y, f.w, f.h, 12), {
+      ...BASE,
+      seed: seedOf(f.x, f.y, f.h),
+    }),
+  );
+
+const lineSketch = (l: Line) =>
+  gen.toPaths(gen.line(...l.from, ...l.to, { ...BASE, seed: seedOf(...l.from, ...l.to) }));
+
+const HEAD_LENGTH = 11;
+const HEAD_ANGLE = 0.45;
+const arrowSketch = (a: Arrow) => {
+  const [x1, y1] = a.from;
+  const [x2, y2] = a.to;
+  const seed = seedOf(x1, y1, x2, y2);
+  const head = (tipX: number, tipY: number, fromX: number, fromY: number) => {
+    const back = Math.atan2(fromY - tipY, fromX - tipX);
+    return [HEAD_ANGLE, -HEAD_ANGLE].map((offset) =>
+      gen.line(
+        tipX,
+        tipY,
+        tipX + HEAD_LENGTH * Math.cos(back + offset),
+        tipY + HEAD_LENGTH * Math.sin(back + offset),
+        { ...BASE, seed, roughness: 0.6 },
+      ),
+    );
+  };
+  const parts = [gen.line(x1, y1, x2, y2, { ...BASE, seed }), ...head(x2, y2, x1, y1)];
+  if (a.both) parts.push(...head(x1, y1, x2, y2));
+  return parts.flatMap((p) => gen.toPaths(p));
+};
+
+// Label sits beside the midpoint: above a horizontal arrow, to the right of a vertical one.
+const arrowLabel = (a: Arrow) => {
+  const [x1, y1] = a.from;
+  const [x2, y2] = a.to;
+  const horizontal = y1 === y2;
+  const t = a.labelAt ?? 0.5;
+  return {
+    x: horizontal ? x1 + (x2 - x1) * t : x1 + 8,
+    y: horizontal ? y1 - 7 : y1 + (y2 - y1) * t + 4,
+    anchor: horizontal ? 'middle' : 'start',
+  };
+};
+---
+
+<figure class="gateway-figure">
+  <div class="gateway-scroll">
+    <svg class="gateway-svg" viewBox={`0 0 ${WIDTH} ${s.height}`} role="img" aria-label={caption}>
+      {s.frames?.map((f) => frameSketch(f).map((p) => <path class="frame" d={p.d} />))}
+
+      {s.lines?.map((l) => lineSketch(l).map((p) => <path class="frame" d={p.d} />))}
+
+      {s.arrows.map((a) => {
+        const l = arrowLabel(a);
+        return (
+          <g>
+            {arrowSketch(a).map((p) => (
+              <path class="arrow" d={p.d} />
+            ))}
+            {a.label && (
+              <text class="sub" x={l.x} y={l.y} text-anchor={l.anchor}>
+                {a.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {s.boxes.map((b) => (
+        <g class={`box tone-${b.tone ?? 'plain'}`} data-box={`${b.x} ${b.y} ${b.w} ${b.h}`}>
+          {boxSketch(b).map((p) => (
+            <path class={p.kind} d={p.d} />
+          ))}
+          <text
+            class="title"
+            x={b.x + b.w / 2}
+            y={b.y + b.h / 2 + (b.sub ? -4 : 5)}
+            text-anchor="middle"
+          >
+            {b.title}
+          </text>
+          {b.sub && (
+            <text class="sub" x={b.x + b.w / 2} y={b.y + b.h / 2 + 15} text-anchor="middle">
+              {b.sub}
+            </text>
+          )}
+        </g>
+      ))}
+
+      {s.labels?.map((l) => (
+        <text class={l.bold ? 'title' : 'sub'} x={l.x} y={l.y} text-anchor={l.anchor ?? 'start'}>
+          {l.text}
+        </text>
+      ))}
+    </svg>
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  /* Excalidraw's handwriting font, SIL Open Font License 1.1. */
+  @font-face {
+    font-family: 'Excalifont';
+    src: url('/fonts/Excalifont-Regular.woff2') format('woff2');
+    font-display: swap;
+  }
+
+  .gateway-figure {
+    margin: 2rem 0;
+  }
+  .gateway-scroll {
+    overflow-x: auto;
+  }
+  .gateway-svg {
+    display: block;
+    width: 100%;
+    min-width: 640px;
+    height: auto;
+    font-family: 'Excalifont', 'Comic Sans MS', cursive;
+  }
+  .gateway-figure figcaption {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-meta);
+    text-align: center;
+  }
+
+  .title {
+    font-size: 15px;
+    fill: var(--color-text-hi);
+  }
+  .sub {
+    font-size: 12.5px;
+    fill: var(--color-meta);
+  }
+
+  path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .frame {
+    stroke: var(--color-muted);
+    stroke-width: 1.5;
+    stroke-dasharray: 7 6;
+  }
+  .box .fill {
+    fill: var(--color-surface);
+  }
+  .box .stroke {
+    stroke: var(--color-text-hi);
+    stroke-width: 1.5;
+  }
+  .box .hatch {
+    stroke: var(--color-primary);
+    stroke-width: 1;
+    opacity: 0.22;
+  }
+  .tone-accent .stroke {
+    stroke: var(--color-primary);
+  }
+  .arrow {
+    stroke: var(--color-text-hi);
+    stroke-width: 1.5;
+  }
+</style>
