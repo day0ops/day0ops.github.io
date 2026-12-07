@@ -1,0 +1,220 @@
+---
+title: 'Serving Your Own Models: llm-d Behind agentgateway'
+date: 2026-11-29
+description: 'Round robin is a poor way to spread requests over GPUs. How the Gateway API Inference Extension, llm-d and agentgateway split the job of routing to self-hosted models, the two ways to wire them together, and what each one costs you.'
+tags: [ai, agentgateway, llm-d, kubernetes, inference]
+severity: primary
+---
+
+import GatewayDiagram from '../../components/GatewayDiagram.astro';
+
+Put a Kubernetes Service in front of eight model servers and it'll do what Services do: hand each new connection to the next pod in line. For a stateless web app that's fine. For GPUs it's close to the worst thing you can do, and it took me a while to appreciate quite how bad.
+
+The agentgateway project published a [benchmark](https://agentgateway.dev/blog/2026-08-20-benchmarking-agentgateway-epp-proxy-overhead/) this year that makes the point better than I can. Eight vLLM servers on sixteen H100s, one 32 billion parameter model, sixty requests a second. With plain round robin, the median time to first token was about 63 seconds. With an inference-aware scheduler choosing the pod, on the same hardware, it was a fifth of a second, and throughput more than doubled. Nothing about the GPUs changed. The only difference was which pod each request was sent to.
+
+This post is about the machinery that makes that choice, and where a gateway fits in it. It follows my [three part series on agentgateway](/blog/agentgateway-why-ai-needs-a-different-gateway/) and, like that series, is based on the latest release at the time of writing. You don't need to have read the series, although part 1's argument that AI traffic keeps its important facts in the body turns up again here.
+
+## Why round robin fails on GPUs
+
+A model server isn't interchangeable with its neighbours the way web replicas are. Three things make one pod a much better home for a given request than another.
+
+**What's in its cache.** When a model processes a prompt it builds up intermediate state for every token, the KV cache. If the next request starts with the same text, a long system prompt or the earlier turns of a conversation, a server that still holds that state can skip most of the work. A server that doesn't has to start from the first token. Chat and agent traffic is full of shared prefixes, so sending a conversation's fifth turn to a different pod than its fourth throws away work you've already paid for.
+
+**How busy it is.** Requests aren't the same size. One pod can be grinding through three 4,000 token completions while its neighbour is idle, and a connection count can't tell the two apart. The server knows its own queue depth and how full its cache memory is, and exports both as metrics.
+
+**What it has loaded.** If you serve fine-tuned variants as LoRA adapters, a request for an adapter that's already loaded on a pod is cheap, and one that isn't means a load first.
+
+None of this is visible to a load balancer that looks at connections. All of it is visible to something that can read the request body and scrape the model servers.
+
+## Three projects, one job each
+
+The setup I've been prototyping with has three layers, and it helped me to be strict about which one does what.
+
+<GatewayDiagram
+  scene="inference"
+  caption="The gateway asks the endpoint picker which pod should take the request, then sends it there itself. The picker never touches the traffic."
+/>
+
+**The Gateway API Inference Extension** is the contract. It's a Kubernetes SIG project that adds one resource, `InferencePool`, and one protocol. An `InferencePool` is like a Service for model servers: a label selector for the pods, the port they listen on, and a reference to an **endpoint picker**. The protocol says how a gateway asks the picker where to send a request. It reuses Envoy's external processing protocol, `ext_proc`, so any proxy that speaks it can take part.
+
+**llm-d** is the scheduler and everything behind it. It's a Kubernetes-native inference stack with [vLLM](https://docs.vllm.ai/) as its default model server, and its [router](https://llm-d.ai/docs/architecture/router) is an endpoint picker in the sense above. For each request it filters out pods that can't take it, scores the rest on things like queue depth, cache memory use, likely prefix cache hits and loaded adapters, and picks one. It also does things a gateway has no business doing: queuing requests by priority when the pool is saturated, predicting latency, splitting the prefill and decode phases of a request across different workers, and autoscaling.
+
+**agentgateway** is the proxy. It terminates the client connection, applies policy, asks the picker, and forwards the request to the pod the picker named. llm-d's docs list it as one of several supported gateways, alongside Istio, GKE Gateway and others.
+
+The split is clean because of what each layer knows. The scheduler knows about GPUs and nothing about your users. The gateway knows who's calling, what they're allowed to do and how many tokens they've used, and nothing about GPUs. The extension is the narrow interface between them.
+
+## What happens to one request
+
+Here's the sequence for a chat completion arriving at an agentgateway that fronts an `InferencePool`.
+
+1. The request matches a route whose backend is the pool.
+2. The gateway opens a stream to the endpoint picker and sends the request headers, then the body as it arrives. The picker needs the body, since the model name and the prompt are in there. If you read part 1 of the series, that will sound familiar.
+3. The picker replies with a header, `x-gateway-destination-endpoint`, holding the address of the pod it chose. It can also change headers or the body, or answer the request itself, which is how a saturated pool turns a request away.
+4. The gateway checks the address against the pods it knows belong to the pool. If it doesn't match one, the request fails. A picker can't point the gateway at an arbitrary address.
+5. The gateway sends the request to that pod.
+6. The response streams back through the gateway, which also relays it to the picker along with a note of which pod served it. That closes the loop, so the picker can account for what's in flight.
+
+Two details from that list are worth dwelling on. The gateway strips any `x-gateway-destination-endpoint` header a client sends before it calls the picker, so a caller can't choose their own pod. And the picker is a decision service, it isn't in the data path. The prompt and the completion flow between the gateway and the model server directly.
+
+## Setting it up
+
+Inference Extension support is off by default in agentgateway's controller. It's one Helm value:
+
+```bash
+helm upgrade --install agentgateway \
+  oci://cr.agentgateway.dev/charts/agentgateway \
+  --namespace agentgateway-system \
+  --set inferenceExtension.enabled=true
+```
+
+You also need the Gateway API CRDs, agentgateway's CRD chart and the extension's own CRDs installed. agentgateway tracks the extension's releases, and the project runs the extension's conformance suite in CI.
+
+llm-d's install then gives you the model servers, the picker and an `InferencePool` tying them together. The pool looks like this, adapted from agentgateway's test fixtures:
+
+```yaml
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: llama-pool
+spec:
+  selector:
+    matchLabels:
+      app: llama
+  targetPorts:
+    - number: 8000
+  endpointPickerRef:
+    kind: Service
+    name: llama-pool-endpoint-picker
+    port:
+      number: 9002
+    failureMode: FailClose
+```
+
+When the controller sees the pool it does three things. It finds the pods behind the selector and treats them as the endpoints of an internal service. It tells the proxy to consult the picker for anything sent to that service. And it writes status back onto the pool, with `Accepted` and `ResolvedRefs` conditions per Gateway, so a typo in the picker's Service name shows up in `kubectl describe` instead of as a mystery.
+
+What's left is deciding how traffic reaches the pool, and there are two ways.
+
+## Two ways to wire it
+
+### Straight to the pool
+
+The simplest option is an `HTTPRoute` whose backend is the pool:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: llama
+spec:
+  parentRefs:
+    - name: inference-gateway
+  rules:
+    - backendRefs:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: llama-pool
+```
+
+This is what llm-d's own guides set up, and it gets you everything the scheduler offers. What it doesn't get you is the gateway's understanding of LLM traffic. To the gateway this is an HTTP request to a service. Route level policies still apply, so you can authenticate callers and rate limit by request count. But there's no token counting, no token based limits, no guardrails on the prompt, no cost in your metrics and no translation between API formats.
+
+For a platform team offering raw model capacity to other teams, that can be exactly right. For anything user facing, I'd want the second option.
+
+### Through an AI backend
+
+agentgateway has a `custom` provider type for LLM backends you host yourself, and its target can be an `InferencePool`:
+
+```yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: llama
+spec:
+  ai:
+    provider:
+      custom:
+        backendRef:
+          group: inference.networking.k8s.io
+          kind: InferencePool
+          name: llama-pool
+        formats:
+          - type: Completions
+```
+
+Point the route at this backend in place of the pool. Now the request goes through the full LLM pipeline from the series: the body is parsed, guardrails run, tokens are counted and charged against limits, and the response is measured. The picker is still consulted, and the request still lands on the pod it chose.
+
+`formats` declares which API dialects the model server speaks. vLLM speaks OpenAI's, so `Completions` is the usual answer. The gateway uses that to translate for clients that speak something else.
+
+Because the pool is now a provider like any other, it composes with the rest of the gateway's model routing. The one I find most useful is failover between your own GPUs and a cloud provider. A virtual model can list the pool-backed model as its first choice and a hosted model as its second, so a bad day in your cluster degrades to a bigger bill and not an outage. Or flip the order and use your own capacity as the overflow.
+
+There are two things to know about ordering before you rely on this.
+
+**The picker goes first.** The gateway asks the picker for a pod before it runs the LLM policies. So the picker can be asked about a request that a guardrail or a token limit then rejects, and it sees the request as the client sent it, before any prompt enrichment or model aliasing. The project's design notes call this out as a deliberate trade for a simpler pipeline. In practice it means a rejected request briefly occupies a slot in the scheduler's accounting.
+
+**The picker has to understand what the client sent.** The picker reads the body in the client's format. If your clients speak OpenAI's chat format, all is well. If they speak Anthropic's and you were counting on the gateway to translate, the picker will see the untranslated request and needs to be able to parse it. Check that before you promise anyone a format.
+
+## When the picker is unavailable
+
+The picker is a dependency on every request, so its failure mode is a real design decision. The pool's `failureMode` has two settings.
+
+With `FailClose`, a request fails if the picker can't be reached. That sounds harsh, and it pairs well with the failover arrangement above. When the pool sits behind an AI backend, those failures count against that provider's health, it gets ejected, and traffic moves to the next provider in line.
+
+With `FailOpen`, the gateway falls back to its own load balancing across the pool's pods. Requests keep flowing, with the scheduling quality of an ordinary load balancer. Given the numbers at the top of this post, that's a mode to pass through quickly and not one to live in, so alert on it.
+
+One more thing to plan for. I couldn't find a timeout specific to the picker call. A picker that's slow, as opposed to down, holds the request until the route's own timeout fires, so make sure the route has one.
+
+## The sidecar variant
+
+All of the above assumes Gateway API. The extension also defines a standalone mode with no Gateway and no routes, where a proxy runs as a sidecar in the picker's own pod and talks to it over localhost. llm-d supports this, and agentgateway can be that sidecar with a few lines of static config. This is from the project's example:
+
+```yaml
+services:
+  - name: my-model
+    namespace: default
+    hostname: my-model
+    vips: []
+    ports:
+      '8000': 8000
+
+binds:
+  - port: 8081
+    listeners:
+      - routes:
+          - backends:
+              - service:
+                  name: default/my-model
+                  port: 8000
+                policies:
+                  inferenceRouting:
+                    endpointPicker:
+                      host: 127.0.0.1:9002
+                    destinationMode: passthrough
+```
+
+`destinationMode: passthrough` is the notable line. In a cluster the gateway validates the picker's answer against the pods it knows about. A sidecar has no such list, the picker owns endpoint discovery, so the gateway is told to trust the address it's given. This mode always fails closed.
+
+It's a good fit when one team owns one model and wants smart routing without adopting Gateway API. In the benchmark I mentioned, it was also the faster of the two modes by a small margin, which makes sense with the picker a localhost call away. The trade is that you lose the shared gateway, and with it the central policy that the rest of my series is about.
+
+## What you can see
+
+The access log gains a field, `inferencepool.selected_endpoint`, with the pod the picker chose. It's available to traces as well. When someone asks why one request was slow, being able to see that it went to a different pod from the rest of its conversation is often the whole answer.
+
+If you use the AI backend wiring, you get the LLM telemetry too: tokens, time to first token, time per output token. Cost needs one extra step, since a model you host has no list price. Add an entry for it to the gateway's price catalogue, with whatever you reckon a token costs you, and your own models show up in the same spend metric as the hosted ones. That's the comparison finance will ask for the moment the GPU invoice arrives.
+
+For the scheduler's side of the story, queue depths, cache hit rates and why a pod was chosen, you look at llm-d's own metrics. The gateway reports the decision. The picker can tell you the reasons.
+
+## Limits worth knowing
+
+A few things I'd want to know before committing to this design.
+
+- **The gateway only watches `InferencePool`.** Priorities and objectives are the picker's business. That's the right division, and it means you configure them on the llm-d side.
+- **The link to the picker is encrypted but not verified.** The gateway speaks TLS to the picker without checking its certificate, following the extension's spec. Treat the picker as something that lives inside your cluster's trust boundary, and use network policy accordingly.
+- **One destination per request.** The gateway expects a single address from the picker. If the chosen pod dies between the decision and the connection, the request fails and it's the retry policy's job to try again.
+- **The numbers are someone else's.** The benchmark was run by the project on serious hardware with one model. It's a strong hint about the size of the effect. Your own prompts, with your own mix of shared prefixes, will give a different figure, and I'd measure before sizing a cluster on it.
+
+## Wrapping up
+
+What I like about this arrangement is that nobody had to build everything. The scheduler people built a scheduler, the gateway people built a gateway, and a small Kubernetes API in the middle lets you swap either side. The gateway doesn't pretend to understand GPUs, and the scheduler doesn't grow an authentication system.
+
+If you're only serving models to yourself, route straight to the pool and enjoy the latency. If other people's applications are on the other end, put the pool behind an AI backend, so your own models get the same identity, limits, guardrails and accounting as the hosted ones. That's the point of having one gateway.
+
+The agentgateway docs have a page on [inference workloads](https://agentgateway.dev/docs/kubernetes/latest/documentation/llm/inference/), and llm-d has an [agentgateway guide](https://llm-d.ai/docs/infrastructure/gateway/agentgateway) for its side of the install. For the rest of the gateway, the series starts with [part 1](/blog/agentgateway-why-ai-needs-a-different-gateway/). And if you'd like a working agentgateway to experiment on first, I maintain the [agentgateway field kit](https://github.com/day0ops/agentgateway-field-kit), a project that lets anyone provision a local or cloud install of agentgateway and deploys a library of demo use cases in one command.
