@@ -1,0 +1,165 @@
+---
+import { pagePath, pageWindow } from '../lib/pagination';
+
+/**
+ * Prev, page number and Next links for a paginated list. Renders nothing for a single page.
+ * @prop current 1-based current page.
+ * @prop last Number of the last page.
+ * @prop basePath Path of the list's first page, with a trailing slash.
+ */
+interface Props {
+  current: number;
+  last: number;
+  basePath: string;
+}
+
+const { current, last, basePath } = Astro.props;
+---
+
+{last > 1 && (
+  <nav class="pagination" aria-label="Pagination">
+    {current > 1 ? (
+      <a
+        class="pagination-step pagination-step--prev"
+        href={pagePath(basePath, current - 1)}
+        rel="prev"
+        aria-label="Previous page"
+      >
+        <span aria-hidden="true">&larr;</span>
+        <span>Prev</span>
+      </a>
+    ) : (
+      <span
+        class="pagination-step pagination-step--prev pagination-step--disabled"
+        aria-hidden="true"
+      >
+        <span>&larr;</span>
+        <span>Prev</span>
+      </span>
+    )}
+    <ol class="pagination-pages" role="list">
+      {pageWindow(current, last).map((entry) => (
+        <li>
+          {entry === 'gap' ? (
+            <span class="pagination-gap" aria-hidden="true">
+              &hellip;
+            </span>
+          ) : entry === current ? (
+            <span class="pagination-page pagination-page--current" aria-current="page">
+              <span class="visually-hidden">Page </span>
+              {entry}
+            </span>
+          ) : (
+            <a class="pagination-page" href={pagePath(basePath, entry)}>
+              <span class="visually-hidden">Page </span>
+              {entry}
+            </a>
+          )}
+        </li>
+      ))}
+    </ol>
+    {current < last ? (
+      <a
+        class="pagination-step pagination-step--next"
+        href={pagePath(basePath, current + 1)}
+        rel="next"
+        aria-label="Next page"
+      >
+        <span>Next</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+    ) : (
+      <span
+        class="pagination-step pagination-step--next pagination-step--disabled"
+        aria-hidden="true"
+      >
+        <span>Next</span>
+        <span>&rarr;</span>
+      </span>
+    )}
+  </nav>
+)}
+
+<style>
+  .pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 40px;
+    font-size: 0.875rem;
+    line-height: 1;
+  }
+
+  .pagination-pages {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    list-style: none;
+  }
+
+  .pagination-step,
+  .pagination-page,
+  .pagination-gap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    color: var(--color-text-body);
+    text-decoration: none;
+  }
+  .pagination-step {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  /* Pull the step labels flush with the column edges; the hover background overhangs */
+  .pagination-step--prev {
+    margin-left: -10px;
+  }
+  .pagination-step--next {
+    margin-right: -10px;
+  }
+  .pagination-page {
+    padding: 0 6px;
+    font-family: 'Geist Mono', monospace;
+    font-size: 0.8125rem;
+  }
+
+  a.pagination-step:hover,
+  a.pagination-page:hover {
+    color: var(--color-primary);
+    background: var(--color-surface);
+    text-decoration: none;
+  }
+
+  .pagination-page--current {
+    color: var(--color-text-hi);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    font-weight: 600;
+  }
+
+  .pagination-gap {
+    font-size: 1rem;
+  }
+  .pagination-step--disabled,
+  .pagination-gap {
+    color: var(--color-muted);
+  }
+
+  /* Phone: page numbers on their own row above Prev and Next */
+  @media (max-width: 767px) {
+    .pagination {
+      margin-top: 32px;
+    }
+    .pagination-pages {
+      order: -1;
+      flex-basis: 100%;
+    }
+  }
+</style>
