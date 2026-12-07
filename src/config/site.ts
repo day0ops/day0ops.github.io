@@ -8,7 +8,7 @@ export const SITE = {
 } as const;
 
 /** Maximum posts shown on one page of the landing, tag and category lists. */
-export const POSTS_PER_PAGE = 15;
+export const POSTS_PER_PAGE = 10;
 
 /** Paths served normally but kept out of the sitemap and marked noindex for search engines. */
 const UNLISTED_PATHS: readonly string[] = ['/mcp-tool-modes/', '/agent-identity/'];
